@@ -13,6 +13,10 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     'tests/fixtures/wikipedia-representation-theory.html',
   );
   const fixtureHtml = await readFile(fixturePath, 'utf8');
+  const clinicalKeyFixtureHtml = await readFile(
+    resolve(process.cwd(), 'tests/fixtures/clinicalkey-cardiac-contraction.html'),
+    'utf8',
+  );
   const lazyFixtureHtml = `<!DOCTYPE html>
 <html lang="en">
   <head>
@@ -173,6 +177,15 @@ export async function startFixtureServer(): Promise<FixtureServer> {
         'Cache-Control': 'no-store',
       });
       response.end(fixtureHtml);
+      return;
+    }
+
+    if (request.url === '/clinicalkey-cardiac-contraction.html') {
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      response.end(clinicalKeyFixtureHtml);
       return;
     }
 

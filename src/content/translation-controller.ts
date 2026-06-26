@@ -160,6 +160,8 @@ interface TranslationRequestResult {
   providerDurationMs?: number;
 }
 
+type TranslationQualityFailure = 'untranslated' | 'mixed-language';
+
 interface BatchStrategy {
   tokenLimit: number;
   itemLimit: number;
@@ -1950,32 +1952,19 @@ export class TranslationController {
                 item.fragmentRole === 'heading' || item.fragmentRole === 'label';
               let finalRestored = restored;
               const originalText = item.group.records[0]?.originalText ?? '';
-              const detectedUntranslated =
+              const qualityFailure =
                 !hasFallbackWarning &&
-                isLikelyUntranslated(
+                this.detectTranslationQualityFailure(
                   restored,
                   originalText,
                   options.settings.targetLanguage,
-                  isHeadingOrLabel ? { minLetters: 4 } : undefined,
+                  isHeadingOrLabel,
                 );
-              if (detectedUntranslated) {
-                this.recordQualitySignal('untranslatedResponses');
-              }
-
-              // Mixed-language quality gate: detect partially translated content
-              const detectedMixed =
-                !hasFallbackWarning &&
-                !detectedUntranslated &&
-                hasMixedLanguageContent(
-                  restored,
-                  originalText,
-                  options.settings.targetLanguage,
-                );
-              if (detectedMixed) {
-                this.recordQualitySignal('mixedLanguageDetections');
+              if (qualityFailure) {
+                this.recordTranslationQualityFailure(qualityFailure);
                 this.markItemsMixedLanguage(
                   batch.filter((candidate) => candidate.group.groupKey === item.group.groupKey),
-                  '翻訳結果に未翻訳の文が残っています。再試行します。',
+                  this.getQualityFailureRetryMessage(qualityFailure),
                 );
                 processedJobs += 1;
                 return; // Skip apply and cache — will be retried
@@ -2008,7 +1997,7 @@ export class TranslationController {
                 this.captureGlossaryTranslation(item.group, restored, options.runtimeState);
               }
               processedJobs += 1;
-              if (options.settings.cacheEnabled && !hasFallbackWarning && !detectedMixed) {
+              if (options.settings.cacheEnabled && !hasFallbackWarning && !qualityFailure) {
                 cacheEntries.push({
                   lookup: item.group.cacheLookup,
                   translation: restored,
@@ -2082,6 +2071,7 @@ export class TranslationController {
     settings: ResolvedSettings;
     context: TranslationContext;
     runtimeState: TranslationRuntimeState;
+    showOverlay?: boolean;
   }): Promise<void> {
     for (let attempt = 0; attempt < MAX_WARNING_REPAIR_ATTEMPTS; attempt += 1) {
       this.throwIfSessionCancelled(options.sessionId);
@@ -2114,6 +2104,9 @@ export class TranslationController {
         this.throwIfSessionCancelled(options.sessionId);
         const items = createBatchItems([group], repairRuntimeState.calibration);
         this.markItemsRetrying(items, '未解決の箇所を再試行しています。');
+        if (options.showOverlay) {
+          this.overlay.setRetrying('未解決の箇所を再試行しています…');
+        }
 
         let result: TranslationRequestResult | null = null;
         let fallbackMessage: string | undefined;
@@ -2126,7 +2119,7 @@ export class TranslationController {
             runtimeState: repairRuntimeState,
             sessionId: options.sessionId,
             overlayMessage: '未解決の箇所を再試行しています…',
-            showOverlay: false,
+            showOverlay: options.showOverlay ?? false,
             metricsPhase: 'deferred',
           });
         } catch (error) {
@@ -2194,6 +2187,21 @@ export class TranslationController {
         }
 
         const restored = joinTranslatedGroupOutput(group, fragments);
+        const isHeadingOrLabel = items.some(
+          (item) => item.fragmentRole === 'heading' || item.fragmentRole === 'label',
+        );
+        const qualityFailure = this.detectTranslationQualityFailure(
+          restored,
+          group.records[0]?.originalText ?? '',
+          options.settings.targetLanguage,
+          isHeadingOrLabel,
+        );
+        if (qualityFailure) {
+          this.recordTranslationQualityFailure(qualityFailure);
+          this.markItemsMixedLanguage(items, this.getQualityFailureRetryMessage(qualityFailure));
+          continue;
+        }
+
         this.applyGroupTranslation(group, restored, false, { clearWarnings: true });
       }
 
@@ -2914,6 +2922,42 @@ export class TranslationController {
     this.syncWarningSummary();
   }
 
+  private detectTranslationQualityFailure(
+    restored: string,
+    originalText: string,
+    targetLanguage: string,
+    isHeadingOrLabel: boolean,
+  ): TranslationQualityFailure | null {
+    if (
+      isLikelyUntranslated(
+        restored,
+        originalText,
+        targetLanguage,
+        isHeadingOrLabel ? { minLetters: 4 } : undefined,
+      )
+    ) {
+      return 'untranslated';
+    }
+
+    if (hasMixedLanguageContent(restored, originalText, targetLanguage)) {
+      return 'mixed-language';
+    }
+
+    return null;
+  }
+
+  private recordTranslationQualityFailure(failure: TranslationQualityFailure): void {
+    this.recordQualitySignal(
+      failure === 'untranslated' ? 'untranslatedResponses' : 'mixedLanguageDetections',
+    );
+  }
+
+  private getQualityFailureRetryMessage(failure: TranslationQualityFailure): string {
+    return failure === 'untranslated'
+      ? '翻訳結果が原文のまま残っています。再試行します。'
+      : '翻訳結果に未翻訳の文が残っています。再試行します。';
+  }
+
   private applyGroupTranslation(
     group: TranslationGroup,
     translatedContent: string,
@@ -3333,6 +3377,11 @@ export class TranslationController {
 
     session.processing = false;
     this.recordLazyVisibleCompletion(session);
+    if (session.queuedGroupKeys.size > 0) {
+      void this.flushLazyPageSession(session);
+      return;
+    }
+
     if (session.pendingGroups.size === 0) {
       await this.retryWarningGroups({
         sessionId: session.sessionId,
@@ -3360,10 +3409,6 @@ export class TranslationController {
       { immediate: true },
     );
     this.overlay.setResting();
-
-    if (session.queuedGroupKeys.size > 0) {
-      void this.flushLazyPageSession(session);
-    }
   }
 
   private expandLazyFlushGroups(
@@ -3574,7 +3619,23 @@ export class TranslationController {
     const calibration = await getEstimateCalibrationSnapshot(settings.provider, settings.model);
     const runtimeState = this.createRuntimeState(groups, calibration, settings.style);
     const sessionId = crypto.randomUUID();
+    const previousSnapshot = {
+      status: this.sessionSnapshot.status,
+      activeSessionId: this.sessionSnapshot.activeSessionId,
+      progressPercent: this.sessionSnapshot.progressPercent,
+      lastError: this.sessionSnapshot.lastError,
+    };
     this.dynamicContentSessionId = sessionId;
+    this.cancelledSessionIds.delete(sessionId);
+    this.setSnapshot(
+      {
+        status: 'translating',
+        activeSessionId: sessionId,
+        lastError: null,
+      },
+      { immediate: true },
+    );
+    this.overlay.setWorking();
 
     // Disconnect observer to prevent reentrant mutations from DOM writes
     this.dynamicContentObserver?.disconnect();
@@ -3587,14 +3648,33 @@ export class TranslationController {
         totalJobs: groups.length,
         processedJobs: 0,
         runtimeState,
-        showOverlay: false,
-        overlayMessage: '',
+        showOverlay: true,
+        overlayMessage: '新しい内容を翻訳しています…',
         batchProfile: 'deferred',
         metricsPhase: 'deferred',
+      });
+      await this.retryWarningGroups({
+        sessionId,
+        settings,
+        context,
+        runtimeState,
+        showOverlay: true,
       });
       this.refreshDisplayState();
     } finally {
       this.dynamicContentSessionId = null;
+      if (!this.cancelledSessionIds.has(sessionId)) {
+        this.setSnapshot(
+          {
+            status: previousSnapshot.status,
+            activeSessionId: previousSnapshot.activeSessionId,
+            progressPercent: previousSnapshot.progressPercent,
+            lastError: previousSnapshot.lastError,
+          },
+          { immediate: true },
+        );
+        this.refreshOverlayForIdleState();
+      }
       // Reconnect observer
       this.dynamicContentObserver?.observe(root, observerOptions);
     }
@@ -4121,8 +4201,17 @@ export class TranslationController {
   }
 
   private refreshOverlayForIdleState(): void {
-    if (this.lazyPageSession) {
-      this.overlay.setResting();
+    const lazySession = this.lazyPageSession;
+    if (lazySession) {
+      if (
+        lazySession.processing ||
+        lazySession.queuedGroupKeys.size > 0 ||
+        this.sessionSnapshot.activeSessionId === lazySession.sessionId
+      ) {
+        this.overlay.setWorking();
+      } else {
+        this.overlay.setResting();
+      }
       return;
     }
 
@@ -4914,9 +5003,14 @@ function isPlaceholderPathWorthUsing(options: {
   skipWrapperRestore: boolean;
   xmlLikeDocument: boolean;
 }): boolean {
-  if (
+  const isDenseProtected =
     options.protectedMarkerCount >= 8 ||
-    (options.protectedMarkerCount >= 6 && options.placeholderTagPairCount >= 4)
+    (options.protectedMarkerCount >= 6 && options.placeholderTagPairCount >= 4);
+  if (
+    isDenseProtected &&
+    !hasRealProseAfterStrippingPlaceholderMarkers(
+      options.protectedHtml?.content ?? '',
+    )
   ) {
     return false;
   }
@@ -4938,6 +5032,17 @@ function isPlaceholderPathWorthUsing(options: {
   }
 
   return false;
+}
+
+function hasRealProseAfterStrippingPlaceholderMarkers(content: string): boolean {
+  const prose = normalizeText(
+    content
+      .replace(/\[\[\s*\/?\s*t\d+\s*\]\]/gi, ' ')
+      .replace(/\[\[\s*x\d+\s*\]\]/gi, ' ')
+      .replace(/<[^>]+>/g, ' '),
+  );
+  const words = prose.match(/[\p{Script=Latin}]{3,}/gu) ?? [];
+  return words.length >= 4 || prose.length >= 40;
 }
 
 function shouldPreferHtmlLaneForDenseProtectedPlaceholder(options: {

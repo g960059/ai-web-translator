@@ -46,7 +46,7 @@ test('shows a waiting notice before a slow provider response eventually complete
             {
               message: {
                 content: JSON.stringify({
-                  translations: fragments.map((fragment) => `${fragment} [ja]`),
+                  translations: fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                 }),
               },
             },
@@ -99,7 +99,7 @@ test('shows a waiting notice before a slow provider response eventually complete
     });
 
     await expect.poll(() => getBubbleText(page)).toContain('AI の応答を待っています');
-    await expect(page.locator('#waiting-paragraph')).toContainText('[ja]');
+    await expect(page.locator('#waiting-paragraph')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
     await expect
       .poll(async () => {
         const state = await getWidgetState(page);

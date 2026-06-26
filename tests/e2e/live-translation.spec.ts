@@ -96,6 +96,68 @@ liveTest('translates the Wikipedia-derived math fixture while preserving formula
   }
 });
 
+liveTest('translates the ClinicalKey article title in a header outside main, plus dense math prose', async () => {
+  const extensionPath = resolve(process.cwd(), 'dist');
+  const userDataDir = await mkdtemp(join(tmpdir(), 'ai-web-translator-e2e-ck-'));
+
+  let context: BrowserContext | null = null;
+
+  try {
+    context = await chromium.launchPersistentContext(userDataDir, {
+      channel: 'chromium',
+      headless: true,
+      args: [
+        `--disable-extensions-except=${extensionPath}`,
+        `--load-extension=${extensionPath}`,
+      ],
+    });
+
+    const serviceWorker = await waitForExtensionServiceWorker(context);
+    const page = await context.newPage();
+    const targetUrl = `${fixtureServer.origin}/clinicalkey-cardiac-contraction.html`;
+
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('networkidle');
+
+    const beforeMath = await page.locator('#catrpn-equation math, #blocked-equation math').count();
+    const siteNavBefore = (await page.locator('#site-nav-label').textContent())?.trim();
+
+    const seededSettings = {
+      provider: 'openrouter',
+      apiKey: API_KEY,
+      model: TEST_MODEL,
+      targetLanguage: 'ja',
+      style: 'source-like',
+      translateFullPage: false,
+      cacheEnabled: true,
+    };
+    await seedExtensionSettings(serviceWorker, seededSettings);
+
+    const translationResponse = (await sendContentMessageWithRetry(serviceWorker, targetUrl, {
+      type: 'START_TRANSLATION',
+      settings: seededSettings,
+      scope: 'main',
+    })) as { ok?: boolean };
+
+    expect(translationResponse?.ok).toBe(true);
+
+    const jp = /[ぁ-んァ-ン一-龯]/;
+    // Bug C: the article title lives in a <header> outside <main> but must translate.
+    await expect(page.locator('#article-title')).toContainText(jp, { timeout: 60000 });
+    // Bug A: dense math-marker prose must translate rather than stay English.
+    await expect(page.locator('#troponin-prose')).toContainText(jp, { timeout: 60000 });
+    await expect(page.locator('#numerical-stability-prose')).toContainText(jp, { timeout: 60000 });
+    // Negative guard: site navigation chrome stays untranslated.
+    expect((await page.locator('#site-nav-label').textContent())?.trim()).toBe(siteNavBefore);
+    await expect(page.locator('#site-nav-label')).not.toContainText(jp);
+    // Math markup is preserved.
+    expect(await page.locator('#catrpn-equation math, #blocked-equation math').count()).toBe(beforeMath);
+  } finally {
+    await context?.close();
+    await rm(userDataDir, { recursive: true, force: true });
+  }
+});
+
 async function waitForExtensionServiceWorker(context: BrowserContext): Promise<Worker> {
   const existing = context.serviceWorkers();
   if (existing.length > 0) {

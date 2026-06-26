@@ -50,7 +50,7 @@ test('uses persistent cache for deferred lazy blocks without a second provider c
               finish_reason: 'stop',
               message: {
                 content: JSON.stringify({
-                  translations: fragments.map((fragment) => `${fragment} [ja]`),
+                  translations: fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                 }),
               },
             },
@@ -94,7 +94,7 @@ test('uses persistent cache for deferred lazy blocks without a second provider c
 
     expect(response.ok).toBe(true);
     expect(observedCalls).toEqual([['Visible text.']]);
-    await expect(page.locator('#visible')).toContainText('[ja]');
+    await expect(page.locator('#visible')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
 
     const cacheLookup: TranslationCacheLookup = {
       provider: 'openrouter',

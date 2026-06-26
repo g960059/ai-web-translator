@@ -52,7 +52,7 @@ test('can cancel from the widget and resume from the widget without getting stuc
             {
               message: {
                 content: JSON.stringify({
-                  translations: fragments.map((fragment) => `${fragment} [ja]`),
+                  translations: fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                 }),
               },
             },
@@ -95,7 +95,7 @@ test('can cancel from the widget and resume from the widget without getting stuc
     })) as { ok?: boolean };
 
     expect(response.ok).toBe(true);
-    await expect(page.locator('#visible')).toContainText('[ja]');
+    await expect(page.locator('#visible')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
     await expectWidgetState(page, 'resting');
 
     await page.locator('#below').scrollIntoViewIfNeeded();
@@ -116,7 +116,7 @@ test('can cancel from the widget and resume from the widget without getting stuc
 
     await clickWidget(page);
     await expectWidgetState(page, 'working');
-    await expect(page.locator('#below')).toContainText('[ja]');
+    await expect(page.locator('#below')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
     await expectWidgetState(page, 'done');
     await expectWidgetState(page, 'resting');
     expect(belowRequestCount).toBeGreaterThanOrEqual(2);

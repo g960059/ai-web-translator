@@ -200,6 +200,8 @@ const HEBREW_SCRIPT_PATTERN = /[\u0590-\u05ff]/gu;
 const DEVANAGARI_SCRIPT_PATTERN = /[\u0900-\u097f]/gu;
 const MAIN_ROOT_MIN_TEXT_CHARS = 160;
 const SECTION_HEADING_SELECTOR = 'h1, h2, h3, h4, h5, h6';
+const PRIMARY_TITLE_MIN_CHARS = 24;
+const PRIMARY_TITLE_MIN_WORDS = 4;
 const NON_READER_SECTION_HEADING_PATTERN =
   /^(references|external links|see also|further reading|bibliography|sources|notes|citations)$/i;
 
@@ -543,6 +545,123 @@ function toBlockSeed(
   };
 }
 
+function appendPrimaryArticleTitleBlock(
+  results: BlockSeed[],
+  root: HTMLElement,
+  options?: {
+    range?: Range;
+    selectionMode?: boolean;
+    fullPage?: boolean;
+  },
+): void {
+  if (options?.fullPage || options?.selectionMode || options?.range) {
+    return;
+  }
+
+  const titleHeading = findPrimaryArticleTitleHeading(root.ownerDocument);
+  if (!titleHeading) {
+    return;
+  }
+
+  const alreadyCollected = results.some(({ element }) =>
+    element === titleHeading ||
+    element.contains(titleHeading) ||
+    titleHeading.contains(element),
+  );
+  if (alreadyCollected) {
+    return;
+  }
+
+  results.push(toBlockSeed(titleHeading));
+}
+
+function findPrimaryArticleTitleHeading(documentRef: Document): HTMLElement | null {
+  const pageTitle = normalizeTitleForMatching(documentRef.title);
+  if (!pageTitle) {
+    return null;
+  }
+
+  const headings = Array.from(
+    documentRef.querySelectorAll<HTMLElement>(
+      'h1, [role="heading"][aria-level="1"], h2, [role="heading"][aria-level="2"]',
+    ),
+  );
+
+  const h1Match = headings.find((heading) =>
+    resolveHeadingLevel(heading) === 1 && isDocumentTitleMatch(heading, pageTitle),
+  );
+  if (h1Match) {
+    return normalizeHeadingBlockElement(h1Match);
+  }
+
+  const lowerLevelMatch = headings.find((heading) => isDocumentTitleMatch(heading, pageTitle));
+  return lowerLevelMatch ? normalizeHeadingBlockElement(lowerLevelMatch) : null;
+}
+
+function normalizeHeadingBlockElement(heading: HTMLElement): HTMLElement {
+  return heading.closest<HTMLElement>('h1, h2, h3, h4, h5, h6') ?? heading;
+}
+
+function resolveHeadingLevel(heading: HTMLElement): number {
+  const tagMatch = /^H([1-6])$/i.exec(heading.tagName);
+  if (tagMatch) {
+    return Number(tagMatch[1]);
+  }
+
+  const ariaLevel = Number(heading.getAttribute('aria-level'));
+  return Number.isFinite(ariaLevel) ? ariaLevel : 0;
+}
+
+function isDocumentTitleMatch(heading: HTMLElement, pageTitle: string): boolean {
+  const normalizedHeading = normalizeTitleForMatching(heading.textContent ?? '');
+  if (!normalizedHeading || heading.closest(EXCLUDED_SELECTOR)) {
+    return false;
+  }
+
+  if (
+    normalizedHeading.length < PRIMARY_TITLE_MIN_CHARS ||
+    countTitleWords(normalizedHeading) < PRIMARY_TITLE_MIN_WORDS
+  ) {
+    return false;
+  }
+
+  return (
+    pageTitle.includes(normalizedHeading) ||
+    normalizedHeading.includes(pageTitle) ||
+    resolveTitleTokenCoverage(normalizedHeading, pageTitle) >= 0.72
+  );
+}
+
+function normalizeTitleForMatching(text: string): string {
+  return normalizeText(text)
+    .toLowerCase()
+    .replace(/[|:;,\-\u2013\u2014()[\]{}]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function countTitleWords(text: string): number {
+  return text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+}
+
+function resolveTitleTokenCoverage(candidateTitle: string, pageTitle: string): number {
+  const candidateTokens = titleTokens(candidateTitle);
+  if (candidateTokens.length === 0) {
+    return 0;
+  }
+
+  const pageTokens = new Set(titleTokens(pageTitle));
+  const matchingTokens = candidateTokens.filter((token) => pageTokens.has(token)).length;
+  return matchingTokens / candidateTokens.length;
+}
+
+function titleTokens(text: string): string[] {
+  return text
+    .split(/\s+/)
+    .map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter((token) => token.length >= 3);
+}
+
 function collectBlocks(
   root: HTMLElement,
   options?: {
@@ -600,6 +719,8 @@ function collectBlocks(
   if (results.length === 0 && isTranslatableText(root.textContent ?? '')) {
     results.push(toBlockSeed(root));
   }
+
+  appendPrimaryArticleTitleBlock(results, root, options);
 
   return results;
 }

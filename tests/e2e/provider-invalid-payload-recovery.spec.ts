@@ -53,7 +53,7 @@ test('shrinks a batch after the provider returns an invalid translations payload
                   fragments.length > 2
                     ? '{"translation":"oops"}'
                     : JSON.stringify({
-                        translations: fragments.map((fragment) => `${fragment} [ja]`),
+                        translations: fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                       }),
               },
             },
@@ -103,8 +103,8 @@ test('shrinks a batch after the provider returns an invalid translations payload
     expect(response.ok).toBe(true);
     expect(observedBatchSizes[0]).toBeGreaterThan(2);
     expect(observedBatchSizes.slice(1)).toEqual([2, 2]);
-    await expect(page.locator('#p-1')).toContainText('[ja]');
-    await expect(page.locator('#p-4')).toContainText('[ja]');
+    await expect(page.locator('#p-1')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
+    await expect(page.locator('#p-4')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
   } finally {
     await context?.close();
     await rm(userDataDir, { recursive: true, force: true });

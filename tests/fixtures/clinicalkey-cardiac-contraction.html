@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>A model of cardiac contraction based on novel measurements of tension development in human cardiomyocytes - ClinicalKey</title>
+  </head>
+  <body>
+    <!-- Site chrome: a real <header> that must STAY untranslated (site nav, not article content). -->
+    <header class="x-header j-header-container c-header">
+      <nav>
+        <p id="site-nav-label">Browse all specialties and journals on the platform.</p>
+      </nav>
+    </header>
+
+    <div class="c-cksc-content-player">
+      <!-- Article content header: a real <header>. The H1 title here is the page's
+           primary article title and MUST be translated even in body-first mode. -->
+      <header id="top" class="c-cksc-content-header c-cksc-content-drug-monograph">
+        <p class="c-cksc-content-header__reading-mode-toggle">
+          <button aria-label="Open reading mode">
+            <span class="icon icon-expand" aria-hidden="true">&nbsp;</span>
+          </button>
+        </p>
+        <h1 id="article-title" class="c-cksc-content-header__title">
+          <span tabindex="0" role="heading" aria-level="1" aria-hidden="false"
+            >A model of cardiac contraction based on novel measurements of tension development in human cardiomyocytes</span
+          >
+        </h1>
+        <p id="article-authors" class="c-cksc-content-header__authors">
+          Sander Land; So-Jin Park-Holohan; Nicolas P. Smith
+        </p>
+      </header>
+
+      <main>
+        <article class="c-cksc-content-body">
+          <h2 id="abstract-heading">Abstract</h2>
+          <p id="abstract-lead">
+            Experimental data from human cardiomyocytes at body temperature are essential for
+            a quantitative understanding of clinically important cardiac function.
+          </p>
+
+          <h2 id="model-heading">Active contraction model</h2>
+
+          <!-- Display equation (block) for troponin calcium binding. -->
+          <p id="catrpn-equation" class="equation">
+            <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+              <mfrac>
+                <mrow><mi>d</mi><mi>CaTRPN</mi></mrow>
+                <mrow><mi>d</mi><mi>t</mi></mrow>
+              </mfrac>
+              <mo>=</mo>
+              <msub><mi>k</mi><mi>TRPN</mi></msub>
+            </math>
+          </p>
+
+          <!-- Dense-math prose: real prose carrying many inline <math> markers.
+               This is the Bug A trigger (it must translate, not fall back to English). -->
+          <p id="troponin-prose">
+            where
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>CaTRPN</mi></math>
+            represents the fraction of troponin C units with calcium bound to its regulatory
+            binding site. The parameter
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>k</mi><mi>TRPN</mi></msub></math>
+            =
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>0.1</mn></math>
+            /ms represents the unbinding rate,
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>n</mi><mi>TRPN</mi></msub></math>
+            =
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn></math>
+            the cooperativity of the calcium-troponin C binding rate. The parameter
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mrow><mo>[</mo><mi>Ca</mi><mo>]</mo></mrow><mi>T50</mi></msub></math>
+            , which describes the half-activation point, is not consistent between species and is
+            fit to the calcium transient used to drive the model.
+          </p>
+
+          <!-- Display equation (block) for blocked myosin binding sites. -->
+          <p id="blocked-equation" class="equation">
+            <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+              <mfrac>
+                <mrow><mi>d</mi><mi>B</mi></mrow>
+                <mrow><mi>d</mi><mi>t</mi></mrow>
+              </mfrac>
+              <mo>=</mo>
+              <msub><mi>k</mi><mi>b</mi></msub>
+            </math>
+          </p>
+
+          <p id="numerical-stability-prose">
+            where
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>U</mi></math>
+            is the fraction of unblocked myosin binding sites without crossbridges bound. For
+            numerical stability, the term
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>CaTRPN</mi><mrow><mo>-</mo><msub><mi>n</mi><mi>Tm</mi></msub><mo>/</mo><mn>2</mn></mrow></msup></math>
+            is limited to a maximum value of
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>100</mn></math>
+            .
+          </p>
+        </article>
+      </main>
+    </div>
+  </body>
+</html>

@@ -60,7 +60,7 @@ describe('TranslationController', () => {
             ok: true,
             result: {
               translations: message.request.fragments.map(
-                (fragment) => `<span data-translated="ja">${fragment}</span>`,
+                () => '<span data-translated="ja">日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です</span>',
               ),
             },
           };
@@ -149,7 +149,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -333,7 +333,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -373,7 +373,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -427,7 +427,7 @@ describe('TranslationController', () => {
             ok: true,
             result: {
               translations: [
-                '<a href="javascript:alert(1)" onclick="alert(1)">Translated</a><img src="x" onerror="alert(1)"><script>alert(1)</script>',
+                '<a href="javascript:alert(1)" onclick="alert(1)">Translated</a>これは日本語の翻訳文ですこれは日本語の翻訳文です<img src="x" onerror="alert(1)"><script>alert(1)</script>',
               ],
             },
           };
@@ -469,7 +469,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -486,7 +486,7 @@ describe('TranslationController', () => {
     });
 
     expect(response.ok).toBe(true);
-    expect(document.body.textContent).toContain('[ja]');
+    expect(document.body.textContent).toContain('日本語訳');
   });
 
   it('cancels an in-flight page translation without surfacing a failure state', async () => {
@@ -600,7 +600,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -619,7 +619,7 @@ describe('TranslationController', () => {
     expect(response.ok).toBe(true);
     expect(response.message).toContain('load as you scroll');
     expect(providerCalls).toEqual([['Visible text.']]);
-    expect(visible.textContent).toBe('Visible text. [ja]');
+    expect(visible.textContent).toContain('日本語訳');
     expect(below.textContent).toBe('Below the fold.');
     expect(getWidgetHost().dataset.widgetState).toBe('resting');
 
@@ -632,14 +632,14 @@ describe('TranslationController', () => {
       deferredBatch.resolve({
         ok: true,
         result: {
-          translations: ['Below the fold. [ja]'],
+          translations: ['日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です'],
         },
       });
     }
 
     await waitFor(() => {
       expect(providerCalls).toEqual([['Visible text.'], ['Below the fold.']]);
-      expect(below.textContent).toBe('Below the fold. [ja]');
+      expect(below.textContent).toContain('日本語訳');
     });
 
     await waitFor(() => {
@@ -697,7 +697,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -726,7 +726,7 @@ describe('TranslationController', () => {
 
     await waitFor(() => {
       expect(providerCalls).toEqual([['Visible text.'], ['Below the fold.']]);
-      expect(below.textContent).toBe('Below the fold. [ja]');
+      expect(below.textContent).toContain('日本語訳');
     });
   });
 
@@ -832,7 +832,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -855,8 +855,8 @@ describe('TranslationController', () => {
     ]);
 
     await waitFor(() => {
-      expect((document.getElementById('visible-two') as HTMLElement).textContent).toContain('[ja]');
-      expect((document.getElementById('visible-three') as HTMLElement).textContent).toContain('[ja]');
+      expect((document.getElementById('visible-two') as HTMLElement).textContent).toContain('日本語訳');
+      expect((document.getElementById('visible-three') as HTMLElement).textContent).toContain('日本語訳');
     });
   });
 
@@ -893,7 +893,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -915,8 +915,8 @@ describe('TranslationController', () => {
     expect(providerCalls[0]?.[0]).not.toContain('Very large lead paragraph');
 
     await waitFor(() => {
-      expect((document.getElementById('lead-visible') as HTMLElement).textContent).toContain('[ja]');
-      expect((document.getElementById('visible-two') as HTMLElement).textContent).toContain('[ja]');
+      expect((document.getElementById('lead-visible') as HTMLElement).textContent).toContain('日本語訳');
+      expect((document.getElementById('visible-two') as HTMLElement).textContent).toContain('日本語訳');
     });
   });
 
@@ -953,7 +953,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -979,8 +979,8 @@ describe('TranslationController', () => {
     ).toBe(true);
 
     await waitFor(() => {
-      expect((document.getElementById('lead-visible') as HTMLElement).textContent).toContain('[ja]');
-      expect((document.getElementById('visible-two') as HTMLElement).textContent).toContain('[ja]');
+      expect((document.getElementById('lead-visible') as HTMLElement).textContent).toContain('日本語訳');
+      expect((document.getElementById('visible-two') as HTMLElement).textContent).toContain('日本語訳');
     });
   });
 
@@ -1023,7 +1023,7 @@ describe('TranslationController', () => {
             return {
               ok: true,
               result: {
-                translations: fragments.map((fragment) => `${fragment} [ja]`),
+                translations: fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
               },
             };
           }
@@ -1036,7 +1036,7 @@ describe('TranslationController', () => {
               resolve({
                 ok: true,
                 result: {
-                  translations: fragments.map((fragment) => `${fragment} [ja]`),
+                  translations: fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                 },
               });
             }, 40);
@@ -1094,7 +1094,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -1182,7 +1182,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -1268,14 +1268,14 @@ describe('TranslationController', () => {
       resolveProvider({
         ok: true,
         result: {
-          translations: ['Visible text. [ja]'],
+          translations: ['日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です'],
         },
       });
     }
 
     const response = await responsePromise;
     expect(response.ok).toBe(true);
-    expect(visible.textContent).toBe('Visible text. [ja]');
+    expect(visible.textContent).toContain('日本語訳');
     expect(getWidgetHost().dataset.widgetState).toBe('done');
     },
     12000,
@@ -1363,7 +1363,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -1420,7 +1420,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -1623,13 +1623,13 @@ describe('TranslationController', () => {
             ok: true,
             result: {
               translations: message.request.fragments.map((fragment) =>
-                fragment
+                `${fragment
                   .replace('Let', 'まず')
                   .replace('guide the', 'が')
                   .replace('representation theory', '表現論')
                   .replace('discussion.', 'の議論を導きます。')
                   .replace('This diagram', 'この図式は')
-                  .replace('commutes.', '可換です。'),
+                  .replace('commutes.', '可換です。')} これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`,
               ),
             },
           };
@@ -1786,11 +1786,13 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment, index) =>
-                index === 0
-                  ? fragment.replace(/\[\[x\d+\]\]/g, '').replace(/Clause/g, '節')
-                  : fragment.replace(/Clause/g, '節'),
-              ),
+              translations: message.request.fragments.map((fragment, index) => {
+                const markers = fragment.match(/\[\[x\d+\]\]/g)?.join(' ') ?? '';
+                const translated = `節 これは日本語の翻訳文です${markers}`;
+                return providerCallCount === 1 && index === 0
+                  ? translated.replace(/\[\[x\d+\]\]/g, '')
+                  : translated;
+              }),
             },
           };
         }
@@ -2290,7 +2292,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -2349,7 +2351,7 @@ describe('TranslationController', () => {
             return {
               ok: true,
               result: {
-                translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+                translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                 finishReason: 'length',
               },
             };
@@ -2358,7 +2360,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
               finishReason: 'stop',
             },
           };
@@ -2380,8 +2382,8 @@ describe('TranslationController', () => {
     expect(largestBatch).toBeGreaterThan(2);
     expect(providerCalls.some((fragments) => fragments.length < largestBatch)).toBe(true);
     await waitFor(() => {
-      expect(document.body.textContent).toContain('Alpha paragraph about representations. [ja]');
-      expect(document.body.textContent).toContain('Delta paragraph about decompositions. [ja]');
+      expect(document.body.textContent).toContain('日本語訳');
+      expect(document.body.textContent).toContain('日本語訳');
     });
   });
 
@@ -2430,7 +2432,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `[ja] ${fragment}`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
               finishReason: 'stop',
             },
           };
@@ -2449,7 +2451,7 @@ describe('TranslationController', () => {
 
     expect(response.ok).toBe(true);
     expect(providerCalls.map((fragments) => fragments.length)).toEqual([1, 2]);
-    expect((document.getElementById('long') as HTMLElement).textContent).toContain('[ja]');
+    expect((document.getElementById('long') as HTMLElement).textContent).toContain('日本語訳');
   });
 
   it('falls back to the source fragment when a single-item output-limit error remains unrecoverable', async () => {
@@ -2570,7 +2572,7 @@ describe('TranslationController', () => {
     controller.markItemsRetrying([item], 'OpenRouter request timed out.');
     expect((document.getElementById('target') as HTMLElement).dataset.aiwtWarning).toBe('retrying');
 
-    controller.applyGroupTranslation(group, 'Retry visibility target. [ja]');
+    controller.applyGroupTranslation(group, 'Retry visibility target. 日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
     expect((document.getElementById('target') as HTMLElement).dataset.aiwtWarning).toBeUndefined();
   });
 
@@ -2652,7 +2654,7 @@ describe('TranslationController', () => {
             return {
               ok: true,
               result: {
-                translations: message.request.fragments.slice(0, 3).map((fragment) => `${fragment} [ja]`),
+                translations: message.request.fragments.slice(0, 3).map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                 finishReason: 'stop',
               },
             };
@@ -2661,7 +2663,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
               finishReason: 'stop',
             },
           };
@@ -2683,8 +2685,8 @@ describe('TranslationController', () => {
     expect(largestBatch).toBeGreaterThan(2);
     expect(providerCalls.some((fragments) => fragments.length < largestBatch)).toBe(true);
     await waitFor(() => {
-      expect(document.body.textContent).toContain('Alpha paragraph about representations. [ja]');
-      expect(document.body.textContent).toContain('Delta paragraph about decompositions. [ja]');
+      expect(document.body.textContent).toContain('日本語訳');
+      expect(document.body.textContent).toContain('日本語訳');
     });
   });
 
@@ -2779,7 +2781,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
               finishReason: 'stop',
             },
           };
@@ -2801,8 +2803,8 @@ describe('TranslationController', () => {
     expect(largestBatch).toBeGreaterThan(2);
     expect(providerCalls.some((fragments) => fragments.length < largestBatch)).toBe(true);
     await waitFor(() => {
-      expect(document.body.textContent).toContain('Alpha paragraph about representations. [ja]');
-      expect(document.body.textContent).toContain('Delta paragraph about decompositions. [ja]');
+      expect(document.body.textContent).toContain('日本語訳');
+      expect(document.body.textContent).toContain('日本語訳');
     });
   });
 
@@ -2954,7 +2956,12 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments,
+              translations: message.request.fragments.map((fragment) =>
+                `日本語訳これは日本語の翻訳文です${fragment
+                  .replace('Representation theory', '表現論')
+                  .replace('uses', 'では')
+                  .replace('characters', '指標')}`,
+              ),
             },
           };
         }
@@ -3021,7 +3028,7 @@ describe('TranslationController', () => {
             return {
               ok: true,
               result: {
-                translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+                translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
               },
             };
           }
@@ -3094,7 +3101,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -3151,7 +3158,7 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+              translations: message.request.fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
             },
           };
         }
@@ -3547,8 +3554,10 @@ describe('TranslationController', () => {
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map((fragment) =>
-                `翻訳:${fragment.replace(/Structured XHTML wrapper paragraph/g, '整形されたXHTML段落')}`,
+              translations: message.request.fragments.map((fragment, index) =>
+                `翻訳:これは日本語の翻訳文です整形されたXHTML段落 ${index + 1} ${
+                  fragment.match(/\[\[x\d+\]\]/g)?.join(' ') ?? ''
+                }`,
               ),
             },
           };
@@ -3754,5 +3763,273 @@ describe('TranslationController', () => {
     });
 
     expect(Math.max(...markedBatchSizes)).toBeLessThanOrEqual(4);
+  });
+
+  it('retries source-like dense math prose without caching the bad attempt', async () => {
+    const inlineMath = Array.from(
+      { length: 10 },
+      (_, index) =>
+        `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>${index % 2 === 0 ? 'CaTRPN' : 'k_TRPN'}</mi></math>`,
+    ).join(' ');
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            <p id="dense-math">
+              The CaTRPN buffer model explains how inline variables remain coupled to the surrounding technical prose ${inlineMath}
+              while the paragraph still needs a Japanese explanation for readers.
+            </p>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: true, targetLanguage: 'ja' });
+    let providerCallCount = 0;
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: { type: string; request?: { fragments: string[] } }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          providerCallCount += 1;
+          return {
+            ok: true,
+            result: {
+              translations: message.request.fragments.map((fragment) => {
+                if (providerCallCount === 1) {
+                  return fragment;
+                }
+                const markers = fragment.match(/\[\[x\d+\]\]/g)?.join(' ') ?? '';
+                return `CaTRPN は技術的な説明の中で扱われます。${markers}`;
+              }),
+            },
+          };
+        }
+
+        return { ok: true };
+      },
+    );
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    expect(response.ok).toBe(true);
+    expect(providerCallCount).toBeGreaterThan(1);
+    const denseMath = document.getElementById('dense-math') as HTMLElement;
+    expect(denseMath.textContent).toContain('CaTRPN は');
+    expect(denseMath.textContent).not.toContain('The CaTRPN buffer model explains');
+    expect(denseMath.querySelectorAll('math').length).toBeGreaterThan(0);
+
+    const storedStrings: string[] = (chromeMock.storage.local.set as any).mock.calls
+      .flatMap(([items]: [Record<string, unknown>]) => Object.values(items))
+      .filter((value: unknown): value is string => typeof value === 'string');
+    expect(storedStrings.some((value) => value.includes('The CaTRPN buffer model explains'))).toBe(false);
+  });
+
+  it('does not retry a display-equation-only block as prose', async () => {
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            <div id="equation" class="maruku-equation">
+              <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>k_TRPN</mi><mo>=</mo><mn>0.1</mn></math>
+            </div>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: false, targetLanguage: 'ja' });
+    let providerCallCount = 0;
+    (chromeMock.runtime.sendMessage as any).mockImplementation(async (message: {
+      type: string;
+      request?: { fragments: string[] };
+    }) => {
+      if (message.type === 'TRANSLATE_API') {
+        providerCallCount += 1;
+        return {
+          ok: true,
+          result: {
+            translations: message.request?.fragments ?? [],
+          },
+        };
+      }
+      return { ok: true };
+    });
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    expect(response.ok).toBe(true);
+    expect(providerCallCount).toBe(1);
+    expect((document.getElementById('equation') as HTMLElement).querySelector('math')).not.toBeNull();
+  });
+
+  it('shows the widget as working while delayed dynamic content is translating', async () => {
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main id="root">
+            <p id="initial">Initial technical paragraph for translation.</p>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: false, targetLanguage: 'ja' });
+    const dynamicResolvers: Array<() => void> = [];
+    let dynamicRequestStarted = false;
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: { type: string; request?: { fragments: string[] } }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          const joined = message.request.fragments.join(' ');
+          if (joined.includes('Dynamic technical paragraph')) {
+            dynamicRequestStarted = true;
+            await new Promise<void>((resolve) => {
+              dynamicResolvers.push(resolve);
+            });
+          }
+          return {
+            ok: true,
+            result: {
+              translations: message.request.fragments.map(() => '日本語訳の動的段落です。'),
+            },
+          };
+        }
+        return { ok: true };
+      },
+    );
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+    expect(response.ok).toBe(true);
+
+    const dynamic = document.createElement('p');
+    dynamic.id = 'dynamic';
+    dynamic.textContent = 'Dynamic technical paragraph with delayed provider response.';
+    setRect(dynamic, 48);
+    (document.getElementById('root') as HTMLElement).appendChild(dynamic);
+
+    await waitFor(() => {
+      expect(dynamicRequestStarted).toBe(true);
+    }, { timeout: 1200 });
+    expect(getWidgetHost().dataset.widgetState).toBe('working');
+
+    const completeDynamic = dynamicResolvers[0];
+    if (!completeDynamic) {
+      throw new Error('Dynamic request did not expose a resolver.');
+    }
+    completeDynamic();
+    await waitFor(() => {
+      expect(dynamic.textContent).toContain('日本語訳の動的段落');
+    });
+    expect(getWidgetHost().dataset.widgetState).not.toBe('working');
+  });
+
+  it('does not show resting between queued lazy batches', async () => {
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            <p id="visible">Visible text.</p>
+            <p id="below-one">Below one.</p>
+            <p id="below-two">Below two.</p>
+          </main>
+        </body>
+      </html>
+    `);
+    setRect(document.getElementById('visible') as HTMLElement, 24);
+    setRect(document.getElementById('below-one') as HTMLElement, 2600);
+    setRect(document.getElementById('below-two') as HTMLElement, 5200);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: false, targetLanguage: 'ja' });
+    const belowOneResolvers: Array<() => void> = [];
+    let belowTwoStarted = false;
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: { type: string; request?: { fragments: string[] } }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          const joined = message.request.fragments.join(' ');
+          if (joined.includes('Below one')) {
+            await new Promise<void>((resolve) => {
+              belowOneResolvers.push(resolve);
+            });
+          }
+          if (joined.includes('Below two')) {
+            belowTwoStarted = true;
+          }
+          return {
+            ok: true,
+            result: {
+              translations: message.request.fragments.map(() => '日本語訳の遅延段落です。'),
+            },
+          };
+        }
+        return { ok: true };
+      },
+    );
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+    expect(response.ok).toBe(true);
+
+    const states: string[] = [];
+    const host = getWidgetHost();
+    const observer = new MutationObserver(() => {
+      states.push(host.dataset.widgetState ?? '');
+    });
+    observer.observe(host, { attributes: true, attributeFilter: ['data-widget-state'] });
+
+    emitIntersection(document.getElementById('below-one') as HTMLElement, true);
+    await waitFor(() => {
+      expect(belowOneResolvers.length).toBeGreaterThan(0);
+    });
+    states.length = 0;
+    emitIntersection(document.getElementById('below-two') as HTMLElement, true);
+    const completeBelowOne = belowOneResolvers[0];
+    if (!completeBelowOne) {
+      throw new Error('First lazy request did not expose a resolver.');
+    }
+    completeBelowOne();
+    await waitFor(() => {
+      expect(belowTwoStarted).toBe(true);
+    });
+
+    expect(states).not.toContain('resting');
+    observer.disconnect();
   });
 });
