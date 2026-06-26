@@ -478,10 +478,18 @@ export class TranslationOverlay {
     this.restingAction = options?.warningAvailable ? 'review-warnings' : 'none';
     this.setState('resting');
     this.currentErrorMessage = '';
+    // Pinned sites keep the warning up. On neutral sites it auto-hides, but an
+    // actionable warning ("次へ") gets a longer window so it can be read and acted
+    // on before fading; a purely informational warning fades sooner.
+    const warningAutoHideMs = this.sitePinned
+      ? 0
+      : this.restingAction === 'review-warnings'
+        ? 12000
+        : 6000;
     this.showBubble(
       message,
       this.restingAction === 'review-warnings' ? '次へ' : '',
-      this.sitePinned ? 0 : 5000,
+      warningAutoHideMs,
       this.restingAction === 'review-warnings' ? 'focus-warning' : 'none',
     );
   }
