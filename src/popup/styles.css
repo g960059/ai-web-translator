@@ -464,6 +464,18 @@ body {
   text-decoration: underline;
 }
 
+.button-link-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* De-emphasized secondary action so the positive pin affordance leads */
+.button-link-quiet {
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
 /* === Text Styles === */
 .helper-copy,
 .soft-note {

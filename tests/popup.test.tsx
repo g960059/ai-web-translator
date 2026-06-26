@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import { PopupApp } from '../src/popup/PopupApp';
 import { SETTINGS_STORAGE_KEY } from '../src/shared/settings';
+import { isBlockedSite } from '../src/shared/blocked-sites';
+import { isPinnedSite } from '../src/shared/pinned-sites';
 import { getChromeMock } from './setup';
 
 describe('PopupApp', () => {
@@ -31,7 +33,7 @@ describe('PopupApp', () => {
       return { ok: true };
     });
     (chromeMock.tabs.query as any).mockResolvedValue([{ id: 1, url: 'https://example.com/' }]);
-    (chromeMock.tabs.sendMessage as any).mockImplementation(async (message: { type: string }) => {
+    (chromeMock.tabs.sendMessage as any).mockImplementation(async (_tabId: number, message: { type: string }) => {
       if (message.type === 'GET_SELECTION_STATE') return { ok: true, hasSelection: false };
       return { ok: true, analysis: { blockCount: 4, uniqueBlockCount: 3, visibleBlockCount: 2, sourceChars: 800, estimatedInputTokens: 200, estimatedOutputTokens: 200, estimatedCacheHitRatio: 0.5 } };
     });
@@ -187,6 +189,45 @@ describe('PopupApp', () => {
 
     await waitFor(() => {
       expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(1, expect.objectContaining({ type: 'START_TRANSLATION' }));
+    });
+  });
+
+  it('pins the current site from the popup and clears an existing block', async () => {
+    const chromeMock = getChromeMock();
+
+    await chrome.storage.local.set({
+      [SETTINGS_STORAGE_KEY]: {
+        provider: 'openrouter',
+        apiKey: 'stored-key',
+        model: 'google/gemini-3.1-flash-lite-preview',
+        modelPreset: 'standard',
+        targetLanguage: 'ja',
+        style: 'auto',
+        translateFullPage: false,
+        cacheEnabled: true,
+      },
+      'blocked-sites:v1': ['example.com'],
+    });
+
+    (chromeMock.tabs.query as any).mockResolvedValue([{ id: 1, url: 'https://example.com/article' }]);
+    (chromeMock.runtime.sendMessage as any).mockImplementation(async (message: { type: string }) => {
+      if (message.type === 'GET_TAB_SESSION_STATE') return { ok: true };
+      if (message.type === 'GET_PROVIDER_MODELS') return { ok: true, models: [] };
+      return { ok: true };
+    });
+    (chromeMock.tabs.sendMessage as any).mockImplementation(async (_tabId: number, message: { type: string }) => {
+      if (message.type === 'GET_SELECTION_STATE') return { ok: true, hasSelection: false };
+      return { ok: true, analysis: { blockCount: 4, uniqueBlockCount: 3, visibleBlockCount: 2, sourceChars: 800, estimatedInputTokens: 200, estimatedOutputTokens: 200, estimatedCacheHitRatio: 0.5 } };
+    });
+
+    render(<PopupApp />);
+
+    const pinButton = await screen.findByRole('button', { name: 'このサイトでは常に表示' });
+    fireEvent.click(pinButton);
+
+    await waitFor(async () => {
+      expect(await isPinnedSite('example.com')).toBe(true);
+      expect(await isBlockedSite('example.com')).toBe(false);
     });
   });
 });

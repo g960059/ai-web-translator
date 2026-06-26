@@ -1,4 +1,11 @@
 import { isBlockedSite } from '../shared/blocked-sites';
+import { isPinnedSite, PINNED_SITES_KEY } from '../shared/pinned-sites';
+import {
+  getCachedPageLanguageVerdict,
+  setCachedPageLanguageVerdict,
+  type CachedPageLanguageVerdict,
+  type PageLanguageVerdict,
+} from '../shared/page-language-verdicts';
 import { sampleMainText, isLikelyPageInTargetLanguage } from '../core/blocks';
 import { localizeRuntimeError } from '../shared/error-messages';
 import { formatLanguageLabel } from '../shared/languages';
@@ -33,7 +40,8 @@ export class TranslationOverlay {
   private restingAction: RestingActionKind = 'none';
   private currentErrorMessage = '';
   private selectionListenerAttached = false;
-  private pageMatchesTarget = false;
+  private pageLanguageVerdict: PageLanguageVerdict = 'pending';
+  private sitePinned = false;
   private detectGeneration = 0;
   private targetLanguage = chrome.i18n?.getUILanguage?.() ?? 'ja';
 
@@ -271,6 +279,9 @@ export class TranslationOverlay {
       event.stopPropagation();
       this.triggerBubbleAction();
     });
+    this.loadCachedPageLanguageVerdict();
+    this.loadPinnedState();
+    this.attachPinnedStateListener();
     this.syncDebugState();
 
     /* ── Popover host (separate from widget, positioned absolutely) ── */
@@ -384,7 +395,7 @@ export class TranslationOverlay {
     this.restingAction = 'none';
     this.setState('off');
     this.currentErrorMessage = '';
-    this.pageMatchesTarget = false;
+    this.pageLanguageVerdict = 'pending';
     ++this.detectGeneration;
     this.setVisible(false);
   }
@@ -396,8 +407,9 @@ export class TranslationOverlay {
 
   setTargetLanguage(targetLanguage: string): void {
     this.targetLanguage = targetLanguage.trim() || (chrome.i18n?.getUILanguage?.() ?? 'ja');
-    this.pageMatchesTarget = false;
+    this.pageLanguageVerdict = 'pending';
     ++this.detectGeneration;
+    this.hideIfIdleAndUnpinned();
   }
 
   showIdleIcon(): void {
@@ -405,7 +417,7 @@ export class TranslationOverlay {
     this.hideBubble();
     this.hideProgressRing();
     this.restingAction = 'none';
-    this.setVisible(true);
+    this.setVisible(this.canPersistAmbientIdleIcon());
     this.setState('off');
     this.currentErrorMessage = '';
   }
@@ -439,20 +451,22 @@ export class TranslationOverlay {
 
   setResting(message = '', autoHideMs = 0, options?: { resumeAvailable?: boolean }): void {
     this.clearDoneTransition();
-    this.setVisible(true);
+    this.setVisible(this.canPersistAmbientIdleIcon() || Boolean(message));
     this.restingAction = options?.resumeAvailable ? 'resume-page' : 'none';
     this.setState('resting');
     this.currentErrorMessage = '';
     if (message) {
+      const effectiveAutoHideMs = this.sitePinned ? autoHideMs : autoHideMs || 2400;
       this.showBubble(
         message,
         this.restingAction === 'resume-page' ? '再開' : '',
-        autoHideMs,
+        effectiveAutoHideMs,
         this.restingAction === 'resume-page' ? 'start-page' : 'none',
       );
       return;
     }
     this.hideBubble();
+    this.hideIfIdleAndUnpinned();
   }
 
   setWarningResting(
@@ -467,7 +481,7 @@ export class TranslationOverlay {
     this.showBubble(
       message,
       this.restingAction === 'review-warnings' ? '次へ' : '',
-      0,
+      this.sitePinned ? 0 : 5000,
       this.restingAction === 'review-warnings' ? 'focus-warning' : 'none',
     );
   }
@@ -516,6 +530,7 @@ export class TranslationOverlay {
   }
 
   showPromptBubble(targetLanguage: string, autoHideMs = 3000): void {
+    if (!this.canShowAmbientUi()) return;
     this.clearDoneTransition();
     this.restingAction = 'none';
     this.setVisible(true);
@@ -524,6 +539,7 @@ export class TranslationOverlay {
   }
 
   showSelectionBubble(): void {
+    if (!this.canShowAmbientUi()) return;
     this.clearDoneTransition();
     this.setVisible(true);
     this.showBubble(buildSelectionCopy(this.targetLanguage), '翻訳', 8000, 'start-selection');
@@ -531,45 +547,52 @@ export class TranslationOverlay {
 
   detectAndPrompt(targetLanguage: string): void {
     this.setTargetLanguage(targetLanguage);
-    this.pageMatchesTarget = false;
     const generation = ++this.detectGeneration;
+    this.loadCachedPageLanguageVerdict();
 
     void isBlockedSite(window.location.hostname).then((blocked) => {
       if (generation !== this.detectGeneration) return;
       if (blocked) return;
 
-      const normalizedTarget = targetLanguage.trim().toLowerCase();
-      const targetPrimary = normalizedTarget.split('-')[0] || normalizedTarget;
-
-      // Tier 1: HTML lang attribute (fastest path)
-      const lang = this.documentRef.documentElement.lang?.toLowerCase() ?? '';
-      if (targetPrimary && lang.startsWith(targetPrimary)) {
-        this.pageMatchesTarget = true;
-        return;
-      }
-
-      // Tier 2: Meta-tag language hints
-      const metaLang = this.resolveMetaLanguage();
-      if (targetPrimary && metaLang.startsWith(targetPrimary)) {
-        this.pageMatchesTarget = true;
+      const targetPrimary = getPrimaryLanguage(targetLanguage);
+      const userPrimary = getPrimaryLanguage(navigator.language || chrome.i18n?.getUILanguage?.() || '');
+      const sample = sampleMainText(this.documentRef);
+      const hintedPrimary = this.resolveHintedPagePrimaryLanguage();
+      if (isSamePrimaryLanguage(hintedPrimary, targetPrimary, userPrimary)) {
+        this.setPageLanguageVerdict('same');
         return;
       }
 
       // Tier 3: Content-based script analysis (with ja/zh disambiguation)
-      const sample = sampleMainText(this.documentRef);
-      if (isLikelyPageInTargetLanguage(sample, targetLanguage)) {
-        this.pageMatchesTarget = true;
+      if (
+        isLikelyPageInTargetLanguage(sample, targetLanguage) ||
+        (userPrimary !== '' && isLikelyPageInTargetLanguage(sample, userPrimary))
+      ) {
+        this.setPageLanguageVerdict('same');
         return;
       }
+
+      const hasForeignLanguageHint =
+        hintedPrimary !== '' &&
+        hintedPrimary !== targetPrimary &&
+        hintedPrimary !== userPrimary;
 
       // Substantial content gate
       const hasSubstantialContent =
         this.documentRef.querySelector('article, main, [role="main"]') !== null
         || sample.length > 500;
-      if (!hasSubstantialContent) return;
+      if (!hasForeignLanguageHint && !hasSubstantialContent) return;
 
+      this.setPageLanguageVerdict('foreign');
       this.showPromptBubble(targetLanguage, 4000);
     }).catch(() => {});
+  }
+
+  private resolveHintedPagePrimaryLanguage(): string {
+    const lang = getPrimaryLanguage(this.documentRef.documentElement.lang ?? '');
+    if (lang) return lang;
+
+    return getPrimaryLanguage(this.resolveMetaLanguage());
   }
 
   private resolveMetaLanguage(): string {
@@ -769,6 +792,7 @@ export class TranslationOverlay {
     if (autoHideMs > 0) {
       this.bubbleTimeoutId = window.setTimeout(() => {
         this.hideBubble();
+        this.hideIfIdleAndUnpinned();
       }, autoHideMs);
     }
   }
@@ -844,7 +868,7 @@ export class TranslationOverlay {
   }
 
   private handleSelectionChange(): void {
-    if (this.pageMatchesTarget) return;
+    if (!this.canShowAmbientUi()) return;
     if (this.currentState === 'working' || this.currentState === 'retrying') {
       return;
     }
@@ -881,11 +905,99 @@ export class TranslationOverlay {
     this.host.dataset.bubbleAction = this.currentBubbleAction;
     this.host.dataset.bubbleVisible = this.bubble.classList.contains('visible') ? 'true' : 'false';
     this.host.dataset.restingAction = this.restingAction;
+    this.host.dataset.pageLanguageVerdict = this.pageLanguageVerdict;
+    this.host.dataset.sitePinned = this.sitePinned ? 'true' : 'false';
   }
 
   private updateMascotAriaLabel(): void {
     this.mascot.setAttribute('aria-label', getMascotAriaLabel(this.currentState, this.restingAction));
   }
+
+  private canShowAmbientUi(): boolean {
+    return this.pageLanguageVerdict === 'foreign';
+  }
+
+  private canPersistAmbientIdleIcon(): boolean {
+    return this.sitePinned && this.pageLanguageVerdict === 'foreign';
+  }
+
+  private setPageLanguageVerdict(verdict: CachedPageLanguageVerdict): void {
+    this.pageLanguageVerdict = verdict;
+    this.syncDebugState();
+    void setCachedPageLanguageVerdict(window.location.hostname, verdict).catch(() => undefined);
+    if (verdict === 'same') {
+      this.hideIfIdleAndUnpinned(true);
+      return;
+    }
+    if (this.canPersistAmbientIdleIcon() && this.currentState === 'off') {
+      this.setVisible(true);
+    }
+  }
+
+  private loadCachedPageLanguageVerdict(): void {
+    const generation = this.detectGeneration;
+    void getCachedPageLanguageVerdict(window.location.hostname)
+      .then((verdict) => {
+        if (!verdict || generation !== this.detectGeneration) return;
+        this.pageLanguageVerdict = verdict;
+        this.syncDebugState();
+        if (verdict === 'same') {
+          this.hideIfIdleAndUnpinned(true);
+          return;
+        }
+        if (this.canPersistAmbientIdleIcon() && this.currentState === 'off') {
+          this.setVisible(true);
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  private loadPinnedState(): void {
+    void isPinnedSite(window.location.hostname)
+      .then((pinned) => this.setSitePinned(pinned))
+      .catch(() => undefined);
+  }
+
+  private attachPinnedStateListener(): void {
+    chrome.storage?.onChanged?.addListener?.((changes, areaName) => {
+      if (areaName !== 'local' || !changes[PINNED_SITES_KEY]) return;
+      const sites = (changes[PINNED_SITES_KEY].newValue as string[] | undefined) ?? [];
+      this.setSitePinned(sites.includes(window.location.hostname));
+    });
+  }
+
+  private setSitePinned(pinned: boolean): void {
+    this.sitePinned = pinned;
+    this.syncDebugState();
+    if (this.canPersistAmbientIdleIcon() && isIdleLikeState(this.currentState)) {
+      this.setVisible(true);
+      return;
+    }
+    this.hideIfIdleAndUnpinned();
+  }
+
+  private hideIfIdleAndUnpinned(force = false): void {
+    if (!force && this.canPersistAmbientIdleIcon()) return;
+    if (!isIdleLikeState(this.currentState)) return;
+    if (!force && this.bubble.classList.contains('visible')) return;
+    this.setVisible(false);
+  }
+}
+
+function getPrimaryLanguage(language: string): string {
+  return language.trim().toLowerCase().replace('_', '-').split('-')[0] ?? '';
+}
+
+function isSamePrimaryLanguage(
+  pagePrimary: string,
+  targetPrimary: string,
+  userPrimary: string,
+): boolean {
+  return pagePrimary !== '' && (pagePrimary === targetPrimary || pagePrimary === userPrimary);
+}
+
+function isIdleLikeState(state: WidgetState): boolean {
+  return state === 'off' || state === 'resting' || state === 'done';
 }
 
 function buildPromptCopy(targetLanguage: string): string {

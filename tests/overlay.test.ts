@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TranslationOverlay } from '../src/content/overlay';
+import { PINNED_SITES_KEY } from '../src/shared/pinned-sites';
+import { PAGE_LANGUAGE_VERDICTS_KEY } from '../src/shared/page-language-verdicts';
 import {
   getWidgetHost,
   getWidgetShadowRoot,
@@ -16,17 +18,23 @@ describe('TranslationOverlay', () => {
     vi.useFakeTimers();
     setDocumentHtml(`
       <!DOCTYPE html>
-      <html lang="en">
+      <html lang="ko">
         <body>
-          <p id="target">This is a selectable sentence with enough characters.</p>
+          <article><p id="target">This is a selectable sentence with enough characters.</p></article>
         </body>
       </html>
     `);
+    await chrome.storage.local.set({
+      [PAGE_LANGUAGE_VERDICTS_KEY]: {
+        [window.location.hostname]: { verdict: 'foreign', updatedAt: Date.now() },
+      },
+    });
 
     const overlay = new TranslationOverlay(document);
     const onQuickTranslateSelection = vi.fn();
     overlay.onQuickTranslateSelection = onQuickTranslateSelection;
     overlay.attachSelectionListener();
+    await vi.advanceTimersByTimeAsync(0);
     overlay.setResting();
 
     selectElementContents(document.getElementById('target') as HTMLElement);
@@ -44,12 +52,17 @@ describe('TranslationOverlay', () => {
     vi.useFakeTimers();
     setDocumentHtml(`
       <!DOCTYPE html>
-      <html lang="en">
+      <html lang="ko">
         <body>
-          <p id="target">This is another selectable sentence with enough characters.</p>
+          <article><p id="target">This is another selectable sentence with enough characters.</p></article>
         </body>
       </html>
     `);
+    await chrome.storage.local.set({
+      [PAGE_LANGUAGE_VERDICTS_KEY]: {
+        [window.location.hostname]: { verdict: 'foreign', updatedAt: Date.now() },
+      },
+    });
 
     const overlay = new TranslationOverlay(document);
     const onStartTranslation = vi.fn();
@@ -57,6 +70,7 @@ describe('TranslationOverlay', () => {
     overlay.onStartTranslation = onStartTranslation;
     overlay.onQuickTranslateSelection = onQuickTranslateSelection;
     overlay.attachSelectionListener();
+    await vi.advanceTimersByTimeAsync(0);
 
     selectElementContents(document.getElementById('target') as HTMLElement);
     document.dispatchEvent(new Event('selectionchange'));
@@ -96,16 +110,21 @@ describe('TranslationOverlay', () => {
     vi.useFakeTimers();
     setDocumentHtml(`
       <!DOCTYPE html>
-      <html lang="en">
+      <html lang="ja">
         <body>
-          <p id="target">This is another selectable sentence with enough characters.</p>
+          <article><p id="target">This is another selectable sentence with enough characters.</p></article>
         </body>
       </html>
     `);
+    await chrome.storage.local.set({
+      [PAGE_LANGUAGE_VERDICTS_KEY]: {
+        [window.location.hostname]: { verdict: 'foreign', updatedAt: Date.now() },
+      },
+    });
 
     const overlay = new TranslationOverlay(document);
-    overlay.setTargetLanguage('ko');
     overlay.attachSelectionListener();
+    await vi.advanceTimersByTimeAsync(0);
 
     selectElementContents(document.getElementById('target') as HTMLElement);
     document.dispatchEvent(new Event('selectionchange'));
@@ -114,10 +133,60 @@ describe('TranslationOverlay', () => {
     const shadowRoot = getWidgetShadowRoot();
     const bubble = shadowRoot.querySelector('.bubble') as HTMLDivElement;
     expect(bubble.classList.contains('visible')).toBe(true);
-    expect(shadowRoot.textContent).toContain('韓国語');
+    expect(shadowRoot.textContent).toContain('日本語');
 
     await vi.advanceTimersByTimeAsync(8000);
     expect(bubble.classList.contains('visible')).toBe(false);
+    expect(getWidgetHost().dataset.visible).toBe('false');
+  });
+
+  it('does not show a selection bubble while the page language verdict is pending', async () => {
+    vi.useFakeTimers();
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <p id="target">This selection happens before language detection finishes.</p>
+        </body>
+      </html>
+    `);
+
+    const overlay = new TranslationOverlay(document);
+    overlay.setTargetLanguage('ja');
+    overlay.attachSelectionListener();
+
+    selectElementContents(document.getElementById('target') as HTMLElement);
+    document.dispatchEvent(new Event('selectionchange'));
+    await vi.advanceTimersByTimeAsync(300);
+
+    const bubble = getWidgetShadowRoot().querySelector('.bubble') as HTMLDivElement;
+    expect(bubble.classList.contains('visible')).toBe(false);
+    expect(getWidgetHost().dataset.visible).not.toBe('true');
+  });
+
+  it('keeps the idle icon visible after an ambient prompt only on pinned sites', async () => {
+    vi.useFakeTimers();
+    await chrome.storage.local.set({
+      [PINNED_SITES_KEY]: [window.location.hostname],
+    });
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="ko">
+        <body>
+          <article><p>This is foreign page content with enough text to trigger the prompt.</p></article>
+        </body>
+      </html>
+    `);
+
+    const overlay = new TranslationOverlay(document);
+    overlay.detectAndPrompt('ja');
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(4000);
+
+    const bubble = getWidgetShadowRoot().querySelector('.bubble') as HTMLDivElement;
+    expect(bubble.classList.contains('visible')).toBe(false);
+    expect(getWidgetHost().dataset.visible).toBe('true');
+    expect(getWidgetHost().dataset.sitePinned).toBe('true');
   });
 
   it('offers resume guidance when resting after a user stop', () => {

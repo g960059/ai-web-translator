@@ -1,4 +1,6 @@
-const BLOCKED_SITES_KEY = 'blocked-sites:v1';
+import { removePinnedSite } from './pinned-sites';
+
+export const BLOCKED_SITES_KEY = 'blocked-sites:v1';
 
 export async function getBlockedSites(): Promise<string[]> {
   const result = await chrome.storage.local.get(BLOCKED_SITES_KEY);
@@ -6,6 +8,7 @@ export async function getBlockedSites(): Promise<string[]> {
 }
 
 export async function addBlockedSite(hostname: string): Promise<void> {
+  await removePinnedSite(hostname);
   const sites = await getBlockedSites();
   if (!sites.includes(hostname)) {
     sites.push(hostname);
