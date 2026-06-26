@@ -3,7 +3,7 @@ import { afterEach, vi } from 'vitest';
 import { TranslationController } from '../src/content/translation-controller';
 import type { DebugBlocksResponse } from '../src/shared/messages';
 import { saveSettings } from '../src/shared/settings';
-import { emitIntersection, getChromeMock } from './setup';
+import { emitIntersection, getChromeMock, getObservedIntersectionTargetCount } from './setup';
 import {
   createSettings,
   getWidgetHost,
@@ -648,6 +648,71 @@ describe('TranslationController', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 2300));
     expect(getWidgetHost().dataset.widgetState).toBe('resting');
+  });
+
+  it('prunes removed lazy blocks from observer state before they intersect', async () => {
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            <p id="visible">Visible text.</p>
+            <p id="below">Below the fold.</p>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const visible = document.getElementById('visible') as HTMLElement;
+    const below = document.getElementById('below') as HTMLElement;
+    setRect(visible, 24);
+    setRect(below, 2600);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: false });
+    const providerCalls: string[][] = [];
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: { type: string; request?: { fragments: string[] } }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          providerCalls.push(message.request.fragments);
+          return {
+            ok: true,
+            result: {
+              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+            },
+          };
+        }
+
+        return { ok: true };
+      },
+    );
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    expect(response.ok).toBe(true);
+    expect(providerCalls).toEqual([['Visible text.']]);
+    expect(getObservedIntersectionTargetCount()).toBe(1);
+
+    below.remove();
+
+    await waitFor(() => {
+      expect(getObservedIntersectionTargetCount()).toBe(0);
+    });
+
+    emitIntersection(below, true);
+
+    await Promise.resolve();
+    expect(providerCalls).toEqual([['Visible text.']]);
   });
 
   it('flushes remaining lazy groups when the page reaches the bottom', async () => {

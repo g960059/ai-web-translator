@@ -206,6 +206,7 @@ interface LazyPageSession {
   queuedGroupKeys: Set<string>;
   observedElements: Map<Element, string>;
   observer: IntersectionObserver | null;
+  removalObserver: MutationObserver | null;
   scrollListener: (() => void) | null;
   processing: boolean;
   cancelled: boolean;
@@ -1167,6 +1168,7 @@ export class TranslationController {
   }
 
   private collectPageScan(scope: DefaultTranslationScope): PageScanSnapshot {
+    this.pruneDisconnectedRecords();
     const cached = this.pageScans.get(scope);
     if (cached && cached.pageSignature === this.pageSignature) {
       this.refreshDerivedSnapshotVisibility(cached);
@@ -2956,6 +2958,7 @@ export class TranslationController {
   }
 
   private refreshDisplayState(): void {
+    this.pruneDisconnectedRecords();
     const records = Array.from(this.blocksByElement.values());
     const translatedRecords = records.filter((record) => record.translatedContent);
     const displayedTranslations = translatedRecords.filter(
@@ -3021,6 +3024,7 @@ export class TranslationController {
       queuedGroupKeys: new Set<string>(),
       observedElements: new Map<Element, string>(),
       observer: null,
+      removalObserver: null,
       scrollListener: null,
       processing: false,
       cancelled: false,
@@ -3037,6 +3041,13 @@ export class TranslationController {
           rootMargin: '125% 0px',
         },
       );
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      const removalRoot = this.documentRef.documentElement ?? this.documentRef.body;
+      session.removalObserver = new MutationObserver((mutations) => {
+        this.handleLazyPageRemovals(session, mutations);
+      });
+      session.removalObserver.observe(removalRoot, { childList: true, subtree: true });
     }
 
     session.scrollListener = () => {
@@ -3113,6 +3124,10 @@ export class TranslationController {
       }
 
       const groupKey = session.observedElements.get(entry.target);
+      if (!entry.target.isConnected) {
+        this.stopObservingElement(session, entry.target);
+        return;
+      }
       if (!groupKey || !session.pendingGroups.has(groupKey)) {
         return;
       }
@@ -3147,6 +3162,23 @@ export class TranslationController {
       session.queuedGroupKeys.add(groupKey);
     });
     void this.flushLazyPageSession(session);
+  }
+
+  private handleLazyPageRemovals(
+    session: LazyPageSession,
+    mutations: MutationRecord[],
+  ): void {
+    if (this.lazyPageSession !== session || session.cancelled) {
+      return;
+    }
+
+    mutations.forEach((mutation) => {
+      mutation.removedNodes.forEach((node) => {
+        if (node.nodeType === 1) {
+          this.pruneDetachedElement(node as HTMLElement);
+        }
+      });
+    });
   }
 
   private async flushLazyPageSession(session: LazyPageSession): Promise<void> {
@@ -3352,9 +3384,13 @@ export class TranslationController {
         return;
       }
 
-      session.observer?.unobserve(element);
-      session.observedElements.delete(element);
+      this.stopObservingElement(session, element);
     });
+  }
+
+  private stopObservingElement(session: LazyPageSession, element: Element): void {
+    session.observer?.unobserve(element);
+    session.observedElements.delete(element);
   }
 
   private cancelLazyPageSession(refreshOverlay = true): void {
@@ -3372,6 +3408,9 @@ export class TranslationController {
 
   private cleanupLazyPageSessionResources(session: LazyPageSession): void {
     session.observer?.disconnect();
+    session.observedElements.clear();
+    session.removalObserver?.disconnect();
+    session.removalObserver = null;
     if (session.scrollListener) {
       window.removeEventListener('scroll', session.scrollListener);
       window.removeEventListener('resize', session.scrollListener);
@@ -3400,11 +3439,7 @@ export class TranslationController {
       for (const mutation of mutations) {
         for (const node of Array.from(mutation.removedNodes)) {
           if (node.nodeType === 1) {
-            const el = node as HTMLElement;
-            this.blocksByElement.delete(el);
-            for (const descendant of el.querySelectorAll('*')) {
-              this.blocksByElement.delete(descendant as HTMLElement);
-            }
+            this.pruneDetachedElement(node as HTMLElement);
           }
         }
         if (!hasNewElements) {
@@ -3532,6 +3567,96 @@ export class TranslationController {
     this.lastCompletedScope = null;
     this.dynamicContentTranslating = false;
     this.dynamicContentPendingRescan = false;
+  }
+
+  private pruneDisconnectedRecords(): void {
+    Array.from(this.blocksByElement.keys()).forEach((element) => {
+      if (!element.isConnected) {
+        this.pruneDetachedElement(element);
+      }
+    });
+  }
+
+  private pruneDetachedElement(detachedRoot: HTMLElement): void {
+    if (detachedRoot.isConnected) {
+      return;
+    }
+
+    const belongsToDetachedSubtree = (element: HTMLElement): boolean =>
+      !element.isConnected && (element === detachedRoot || detachedRoot.contains(element));
+
+    this.blocksByElement.forEach((record, element) => {
+      if (belongsToDetachedSubtree(record.element)) {
+        this.blocksByElement.delete(element);
+      }
+    });
+
+    this.pageScans.forEach((scan, scope) => {
+      if (belongsToDetachedSubtree(scan.root)) {
+        this.pageScans.delete(scope);
+        return;
+      }
+
+      const records = scan.records.filter((record) => !belongsToDetachedSubtree(record.element));
+      if (records.length === scan.records.length) {
+        return;
+      }
+
+      scan.records = records;
+      scan.derivedSnapshots.forEach((derived) => {
+        derived.groups = derived.groups.filter((group) => {
+          group.records = group.records.filter(
+            (record) => !belongsToDetachedSubtree(record.element),
+          );
+          return group.records.length > 0;
+        });
+        derived.sourceChars = derived.groups.reduce(
+          (sum, group) => sum + getGroupPreparedChars(group),
+          0,
+        );
+      });
+    });
+
+    if (this.lazyPageSession) {
+      this.pruneLazySessionForDetachedElement(this.lazyPageSession, detachedRoot);
+    }
+  }
+
+  private pruneLazySessionForDetachedElement(
+    session: LazyPageSession,
+    detachedRoot: HTMLElement,
+  ): void {
+    const belongsToDetachedSubtree = (element: HTMLElement): boolean =>
+      !element.isConnected && (element === detachedRoot || detachedRoot.contains(element));
+    const affectedGroupKeys = new Set<string>();
+
+    session.observedElements.forEach((groupKey, element) => {
+      if (element instanceof HTMLElement && belongsToDetachedSubtree(element)) {
+        session.observer?.unobserve(element);
+        session.observedElements.delete(element);
+        affectedGroupKeys.add(groupKey);
+      }
+    });
+
+    session.pendingGroups.forEach((group, groupKey) => {
+      const records = group.records.filter(
+        (record) => !belongsToDetachedSubtree(record.element),
+      );
+      if (records.length === group.records.length && !affectedGroupKeys.has(groupKey)) {
+        return;
+      }
+
+      if (records.length === 0) {
+        session.pendingGroups.delete(groupKey);
+        session.queuedGroupKeys.delete(groupKey);
+        return;
+      }
+
+      group.records = records;
+      group.isVisible = records.some((record) => this.isElementVisible(record.element));
+      group.top = Math.min(...records.map((record) => record.top));
+      group.priorityScore = Math.max(...records.map((record) => record.priorityScore));
+    });
   }
 
   private refreshDerivedSnapshotVisibility(scan: PageScanSnapshot): void {

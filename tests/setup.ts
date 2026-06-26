@@ -35,6 +35,10 @@ class MockIntersectionObserver implements IntersectionObserver {
     intersectionObservers.delete(this);
   }
 
+  getObservedCount(): number {
+    return this.observed.size;
+  }
+
   takeRecords(): IntersectionObserverEntry[] {
     return [];
   }
@@ -202,6 +206,13 @@ export function emitRuntimeMessage(message: unknown): void {
 
 export function emitIntersection(target: Element, isIntersecting = true): void {
   intersectionObservers.forEach((observer) => observer.emit(target, isIntersecting));
+}
+
+export function getObservedIntersectionTargetCount(): number {
+  return Array.from(intersectionObservers).reduce(
+    (count, observer) => count + observer.getObservedCount(),
+    0,
+  );
 }
 
 export function getChromeMock() {
