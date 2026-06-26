@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isLikelyPageInTargetLanguage, sampleMainText } from '../src/core/blocks';
 import { TranslationOverlay } from '../src/content/overlay';
+import { PAGE_LANGUAGE_VERDICTS_KEY } from '../src/shared/page-language-verdicts';
 import { getWidgetHost, setDocumentHtml } from './test-utils';
 
 // Helper: Japanese text with kana
@@ -9,6 +10,7 @@ const JA_TEXT = 'これは日本語のテストページです。翻訳ウィジ
 const ZH_TEXT = '这是一个中文测试页面。翻译小部件应该显示以便用户可以翻译内容。';
 // Helper: English text
 const EN_TEXT = 'This is an English test page with enough content for language detection purposes.';
+const ORIGINAL_NAVIGATOR_LANGUAGE = navigator.language;
 
 describe('isLikelyPageInTargetLanguage', () => {
   it('returns true for Japanese text when target is ja', () => {
@@ -106,6 +108,10 @@ describe('detectAndPrompt language gate', () => {
   afterEach(() => {
     vi.useRealTimers();
     document.documentElement.removeAttribute('lang');
+    Object.defineProperty(navigator, 'language', {
+      value: ORIGINAL_NAVIGATOR_LANGUAGE,
+      configurable: true,
+    });
   });
 
   it('suppresses the widget when html lang matches target (Tier 1)', async () => {
@@ -155,7 +161,7 @@ describe('detectAndPrompt language gate', () => {
     expect(getWidgetHost().dataset.visible).not.toBe('true');
   });
 
-  it('shows the widget on English content for a ja user', async () => {
+  it('shows the prompt on English content for a ja user, then hides the neutral idle icon', async () => {
     vi.useFakeTimers();
     setDocumentHtml(`
       <html>
@@ -166,9 +172,12 @@ describe('detectAndPrompt language gate', () => {
 
     const overlay = new TranslationOverlay(document);
     overlay.detectAndPrompt('ja');
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(100);
 
+    expect(getWidgetHost().dataset.pageLanguageVerdict).toBe('foreign');
     expect(getWidgetHost().dataset.visible).toBe('true');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(getWidgetHost().dataset.visible).toBe('false');
   });
 
   it('does NOT misclassify Chinese content as Japanese (ja/zh regression)', async () => {
@@ -181,9 +190,10 @@ describe('detectAndPrompt language gate', () => {
 
     const overlay = new TranslationOverlay(document);
     overlay.detectAndPrompt('ja');
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(100);
 
-    // Chinese page should show widget for ja user (not misclassified as Japanese)
+    // Chinese page should prompt for ja user (not misclassified as Japanese).
+    expect(getWidgetHost().dataset.pageLanguageVerdict).toBe('foreign');
     expect(getWidgetHost().dataset.visible).toBe('true');
   });
 
@@ -216,6 +226,69 @@ describe('detectAndPrompt language gate', () => {
     overlay.detectAndPrompt('ja');
     await vi.advanceTimersByTimeAsync(100);
 
+    expect(getWidgetHost().dataset.visible).not.toBe('true');
+  });
+
+  it('treats navigator-language pages as same-language even when the target differs', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, 'language', {
+      value: 'en-US',
+      configurable: true,
+    });
+    setDocumentHtml(`
+      <html lang="en">
+        <body><article><p>${EN_TEXT.repeat(20)}</p></article></body>
+      </html>
+    `);
+    document.documentElement.lang = 'en';
+
+    const overlay = new TranslationOverlay(document);
+    overlay.detectAndPrompt('ja');
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(getWidgetHost().dataset.pageLanguageVerdict).toBe('same');
+    expect(getWidgetHost().dataset.visible).not.toBe('true');
+  });
+
+  it('persists the same-language verdict by hostname', async () => {
+    vi.useFakeTimers();
+    setDocumentHtml(`
+      <html lang="ja">
+        <body><article><p>${EN_TEXT.repeat(10)}</p></article></body>
+      </html>
+    `);
+    document.documentElement.lang = 'ja';
+
+    const overlay = new TranslationOverlay(document);
+    overlay.detectAndPrompt('ja');
+    await vi.advanceTimersByTimeAsync(100);
+
+    const stored = await chrome.storage.local.get(PAGE_LANGUAGE_VERDICTS_KEY);
+    expect(stored[PAGE_LANGUAGE_VERDICTS_KEY]).toMatchObject({
+      [window.location.hostname]: expect.objectContaining({ verdict: 'same' }),
+    });
+  });
+
+  it('uses a cached same-language verdict before detection completes', async () => {
+    vi.useFakeTimers();
+    await chrome.storage.local.set({
+      [PAGE_LANGUAGE_VERDICTS_KEY]: {
+        [window.location.hostname]: {
+          verdict: 'same',
+          updatedAt: Date.now(),
+        },
+      },
+    });
+    setDocumentHtml(`
+      <html lang="ko">
+        <body><article><p>${EN_TEXT.repeat(20)}</p></article></body>
+      </html>
+    `);
+
+    new TranslationOverlay(document);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(getWidgetHost().dataset.pageLanguageVerdict).toBe('same');
     expect(getWidgetHost().dataset.visible).not.toBe('true');
   });
 });

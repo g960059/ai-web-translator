@@ -23,11 +23,6 @@ import {
   prepareContentForTranslation,
   preparePlaceholderRichTextForTranslation,
   protectAtomicHtmlForTranslation,
-  restorePreparedContent,
-  canonicalizeProtectedHtmlMarkers,
-  recoverMissingProtectedMarkers,
-  restoreProtectedHtml,
-  restorePlaceholderRichText,
   setElementHtmlContent,
   splitDenseProtectedPlaceholderRichText,
   splitPlaceholderRichTextIntoSafeSegments,
@@ -78,6 +73,8 @@ import type {
   TranslationStatus,
   TranslationStyle,
 } from '../shared/types';
+import { BatchExecutor, type BatchExecutionPlan } from './batch-executor';
+import { restoreTranslationFragment } from './fragment-restorer';
 import { OriginalTextTooltip } from './original-tooltip';
 import { TranslationOverlay } from './overlay';
 
@@ -209,6 +206,7 @@ interface LazyPageSession {
   queuedGroupKeys: Set<string>;
   observedElements: Map<Element, string>;
   observer: IntersectionObserver | null;
+  removalObserver: MutationObserver | null;
   scrollListener: (() => void) | null;
   processing: boolean;
   cancelled: boolean;
@@ -1170,6 +1168,7 @@ export class TranslationController {
   }
 
   private collectPageScan(scope: DefaultTranslationScope): PageScanSnapshot {
+    this.pruneDisconnectedRecords();
     const cached = this.pageScans.get(scope);
     if (cached && cached.pageSignature === this.pageSignature) {
       this.refreshDerivedSnapshotVisibility(cached);
@@ -1805,26 +1804,35 @@ export class TranslationController {
       this.overlay.setWorking();
     }
 
-    let processedJobs = options.processedJobs;
-    let failure: unknown = null;
-
-    const executePlan = async (
-      plan: { strategy: BatchStrategy; batches: TranslationBatchItem[][] },
-    ): Promise<void> => {
-      if (plan.batches.length === 0) {
-        return;
-      }
-
-      const workerCount = Math.min(plan.strategy.concurrency, plan.batches.length);
-      let nextBatchIndex = 0;
-
-      const runWorker = async (): Promise<void> => {
-        while (nextBatchIndex < plan.batches.length && !failure) {
-          this.throwIfSessionCancelled(options.sessionId);
-          const batch = plan.batches[nextBatchIndex++];
-          try {
-            let result: TranslationRequestResult;
-            let sourceFallbackMessage: string | null = null;
+    const executor = new BatchExecutor<TranslationBatchItem[]>();
+    const processedJobs = await executor.run({
+      plans: batchPlans.map(
+        (plan): BatchExecutionPlan<TranslationBatchItem[]> => ({
+          concurrency: plan.strategy.concurrency,
+          batches: plan.batches,
+        }),
+      ),
+      processedJobs: options.processedJobs,
+      throwIfCancelled: () => this.throwIfSessionCancelled(options.sessionId),
+      processBatch: async (batch, executorState) => {
+        let result: TranslationRequestResult;
+        let sourceFallbackMessage: string | null = null;
+        try {
+          result = await this.requestTranslationsWithRetry({
+            items: batch,
+            settings: options.settings,
+            context: options.context,
+            runtimeState: options.runtimeState,
+            sessionId: options.sessionId,
+            overlayMessage: options.overlayMessage,
+            showOverlay: options.showOverlay,
+            metricsPhase: options.metricsPhase,
+          });
+        } catch (error) {
+          if (shouldFallbackToOriginalBatch(batch, error)) {
+            // Before giving up, retry once with doubled max_tokens.
+            // A 26-char fragment hitting the output limit is usually a
+            // max_tokens estimation issue, not a genuine content problem.
             try {
               result = await this.requestTranslationsWithRetry({
                 items: batch,
@@ -1832,239 +1840,173 @@ export class TranslationController {
                 context: options.context,
                 runtimeState: options.runtimeState,
                 sessionId: options.sessionId,
-                overlayMessage: options.overlayMessage,
+                overlayMessage: '出力制限を回避して再試行中…',
                 showOverlay: options.showOverlay,
                 metricsPhase: options.metricsPhase,
+                maxOutputTokensOverride: 16000,
               });
-            } catch (error) {
-              if (shouldFallbackToOriginalBatch(batch, error)) {
-                // Before giving up, retry once with doubled max_tokens.
-                // A 26-char fragment hitting the output limit is usually a
-                // max_tokens estimation issue, not a genuine content problem.
-                try {
-                  result = await this.requestTranslationsWithRetry({
-                    items: batch,
-                    settings: options.settings,
-                    context: options.context,
-                    runtimeState: options.runtimeState,
-                    sessionId: options.sessionId,
-                    overlayMessage: '出力制限を回避して再試行中…',
-                    showOverlay: options.showOverlay,
-                    metricsPhase: options.metricsPhase,
-                    maxOutputTokensOverride: 16000,
-                  });
-                } catch {
-                  sourceFallbackMessage = getErrorMessage(error, 'Translation request failed.');
-                  logWithContext('warn', '[AI Web Translator] Falling back to source fragment after output-limit failure.', {
-                    pageKey: this.pageKey,
-                    sessionId: options.sessionId,
-                    contentMode: batch[0]?.contentMode ?? 'unknown',
-                    fragmentLength: batch[0]?.preparedContent.length ?? 0,
-                  });
-                  this.recordQualitySignal('sourceFallbackFragments', batch.length);
-                  batch.forEach((item) => {
-                    pendingFallbackWarnings.set(item.group.groupKey, sourceFallbackMessage ?? undefined);
-                  });
-                  result = {
-                    translations: batch.map((item) => item.preparedContent),
-                  };
-                }
-              } else {
-                throw error;
-              }
-            }
-            this.throwIfSessionCancelled(options.sessionId);
-            const cacheEntries: Array<{
-              lookup: TranslationCacheLookup;
-              translation: string;
-            }> = [];
-            batch.forEach((item, index) => {
-              const translatedFragment = normalizeTranslatedFragmentForQuality(
-                result.translations[index],
-                item,
-                options.runtimeState,
-                this.recordQualitySignal.bind(this),
-              );
-              const preparedFragment = restorePreparedContent(
-                translatedFragment,
-                item.restoreContentMode,
-                item.restoreMap,
-              );
-              const normalizedProtectedFragment =
-                item.placeholderTagMap || item.protectedHtmlMap
-                  ? tightenProtectedMarkerSpacing(
-                      preparedFragment,
-                      options.settings.targetLanguage,
-                    )
-                  : preparedFragment;
-              const canonicalProtectedFragment = item.protectedHtmlMap
-                ? canonicalizeProtectedHtmlMarkers(
-                    normalizedProtectedFragment,
-                    item.protectedHtmlMap,
-                  )
-                : normalizedProtectedFragment;
-              let protectedSafeFragment = canonicalProtectedFragment;
-              if (item.protectedHtmlMap) {
-                const { recovered, missingMarkers } = recoverMissingProtectedMarkers(
-                  canonicalProtectedFragment,
-                  item.protectedHtmlMap,
-                  item.preparedContent,
-                );
-                protectedSafeFragment = recovered;
-                if (missingMarkers.length > 0) {
-                  this.recordQualitySignal('protectedMarkerFallbackFragments');
-                }
-              }
-              const placeholderRestoredFragment = item.placeholderTagMap
-                ? restorePlaceholderRichText(
-                    protectedSafeFragment,
-                    item.placeholderTagMap,
-                  )
-                : protectedSafeFragment;
-              const wrappedPlaceholderFragment =
-                !item.skipWrapperRestore &&
-                item.placeholderWrapperPrefix &&
-                item.placeholderWrapperSuffix
-                  ? `${item.placeholderWrapperPrefix}${placeholderRestoredFragment}${item.placeholderWrapperSuffix}`
-                  : placeholderRestoredFragment;
-              const restoredFragment = item.protectedHtmlMap
-                ? restoreProtectedHtml(
-                    wrappedPlaceholderFragment,
-                    item.protectedHtmlMap,
-                  )
-                : wrappedPlaceholderFragment;
-              const bucket =
-                completedFragments.get(item.group.groupKey) ??
-                new Array(item.group.requestFragments.length).fill('');
-              bucket[item.fragmentIndex] = restoredFragment;
-              completedFragments.set(item.group.groupKey, bucket);
-
-              if (!bucket.every((fragment) => fragment.length > 0)) {
-                return;
-              }
-
-              const restored = joinTranslatedGroupOutput(item.group, bucket);
-              const hasFallbackWarning =
-                pendingFallbackWarnings.has(item.group.groupKey);
-              const isHeadingOrLabel =
-                item.fragmentRole === 'heading' || item.fragmentRole === 'label';
-              let finalRestored = restored;
-              const originalText = item.group.records[0]?.originalText ?? '';
-              const detectedUntranslated =
-                !hasFallbackWarning &&
-                isLikelyUntranslated(
-                  restored,
-                  originalText,
-                  options.settings.targetLanguage,
-                  isHeadingOrLabel ? { minLetters: 4 } : undefined,
-                );
-              if (detectedUntranslated) {
-                this.recordQualitySignal('untranslatedResponses');
-              }
-
-              // Mixed-language quality gate: detect partially translated content
-              const detectedMixed =
-                !hasFallbackWarning &&
-                !detectedUntranslated &&
-                hasMixedLanguageContent(
-                  restored,
-                  originalText,
-                  options.settings.targetLanguage,
-                );
-              if (detectedMixed) {
-                this.recordQualitySignal('mixedLanguageDetections');
-                this.markItemsMixedLanguage(
-                  batch.filter((candidate) => candidate.group.groupKey === item.group.groupKey),
-                  '翻訳結果に未翻訳の文が残っています。再試行します。',
-                );
-                processedJobs += 1;
-                return; // Skip apply and cache — will be retried
-              }
-
-              const dictTranslation = lookupCommonHeading(
-                originalText,
-                options.settings.targetLanguage,
-              );
-              if (dictTranslation && looksUntranslatedShortText(restored, originalText)) {
-                finalRestored = dictTranslation;
-              }
-              if (hasFallbackWarning) {
-                // Restore original HTML instead of applying mixed JP/EN content
-                item.group.records.forEach((record) => {
-                  setElementHtmlContent(record.element, record.originalHtml);
-                  record.translatedContent = null;
-                  record.displayState = 'original';
-                });
-                const fallbackMessage = pendingFallbackWarnings.get(item.group.groupKey);
-                this.markItemsFallback(
-                  batch.filter((candidate) => candidate.group.groupKey === item.group.groupKey),
-                  fallbackMessage ?? sourceFallbackMessage ?? undefined,
-                );
-                pendingFallbackWarnings.delete(item.group.groupKey);
-              } else {
-                this.applyGroupTranslation(item.group, finalRestored, false);
-              }
-              if (!hasFallbackWarning) {
-                this.captureGlossaryTranslation(item.group, restored, options.runtimeState);
-              }
-              processedJobs += 1;
-              if (options.settings.cacheEnabled && !hasFallbackWarning && !detectedMixed) {
-                cacheEntries.push({
-                  lookup: item.group.cacheLookup,
-                  translation: restored,
-                });
-                options.cacheStore?.set(item.group.cacheLookupKey, restored);
-              }
-              this.updateProgress(
-                options.sessionId,
-                processedJobs,
-                options.totalJobs,
-                'Applying translations...',
-                options.showOverlay,
-              );
-            });
-
-            if (result.usage) {
-              const batchEstimate = toEstimateBatchShape(batch);
-              usageSamples.push({
-                contentMode: batchEstimate.contentMode,
-                estimatedPromptTokens: estimatePromptTokensForBatch(batchEstimate),
-                estimatedCompletionTokens: estimateCompletionTokensForBatch(batchEstimate),
-                usage: result.usage,
+            } catch {
+              sourceFallbackMessage = getErrorMessage(error, 'Translation request failed.');
+              logWithContext('warn', '[AI Web Translator] Falling back to source fragment after output-limit failure.', {
+                pageKey: this.pageKey,
+                sessionId: options.sessionId,
+                contentMode: batch[0]?.contentMode ?? 'unknown',
+                fragmentLength: batch[0]?.preparedContent.length ?? 0,
               });
+              this.recordQualitySignal('sourceFallbackFragments', batch.length);
+              batch.forEach((item) => {
+                pendingFallbackWarnings.set(item.group.groupKey, sourceFallbackMessage ?? undefined);
+              });
+              result = {
+                translations: batch.map((item) => item.preparedContent),
+              };
             }
-
-            this.recordBatchSuccess(batch, options.runtimeState);
-            this.refreshDisplayState();
-            this.recordPageIndexIfNeeded(options.settings);
-
-            if (cacheEntries.length > 0) {
-              this.throwIfSessionCancelled(options.sessionId);
-              cacheWriteTasks.push(setCachedTranslations(cacheEntries));
-            }
-          } catch (error) {
-            this.recordBatchFailure(batch, error, options.runtimeState);
-            failure = error;
-            return;
+          } else {
+            throw error;
           }
         }
-      };
+        this.throwIfSessionCancelled(options.sessionId);
+        const cacheEntries: Array<{
+          lookup: TranslationCacheLookup;
+          translation: string;
+        }> = [];
+        batch.forEach((item, index) => {
+          const translatedFragment = normalizeTranslatedFragmentForQuality(
+            result.translations[index],
+            item,
+            options.runtimeState,
+            this.recordQualitySignal.bind(this),
+          );
+          const { restoredFragment, missingMarkers } = restoreTranslationFragment({
+            translatedFragment,
+            restoreContentMode: item.restoreContentMode,
+            restoreMap: item.restoreMap,
+            targetLanguage: options.settings.targetLanguage,
+            preparedContent: item.preparedContent,
+            placeholderTagMap: item.placeholderTagMap,
+            placeholderWrapperPrefix: item.placeholderWrapperPrefix,
+            placeholderWrapperSuffix: item.placeholderWrapperSuffix,
+            skipWrapperRestore: item.skipWrapperRestore,
+            protectedHtmlMap: item.protectedHtmlMap,
+          });
+          if (missingMarkers.length > 0) {
+            this.recordQualitySignal('protectedMarkerFallbackFragments');
+          }
+          const bucket =
+            completedFragments.get(item.group.groupKey) ??
+            new Array(item.group.requestFragments.length).fill('');
+          bucket[item.fragmentIndex] = restoredFragment;
+          completedFragments.set(item.group.groupKey, bucket);
 
-      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-    };
+          if (!bucket.every((fragment) => fragment.length > 0)) {
+            return;
+          }
 
-    for (const plan of batchPlans) {
-      if (failure || plan.batches.length === 0) {
-        continue;
-      }
-      await executePlan(plan);
-    }
+          const restored = joinTranslatedGroupOutput(item.group, bucket);
+          const hasFallbackWarning =
+            pendingFallbackWarnings.has(item.group.groupKey);
+          const isHeadingOrLabel =
+            item.fragmentRole === 'heading' || item.fragmentRole === 'label';
+          let finalRestored = restored;
+          const originalText = item.group.records[0]?.originalText ?? '';
+          const detectedUntranslated =
+            !hasFallbackWarning &&
+            isLikelyUntranslated(
+              restored,
+              originalText,
+              options.settings.targetLanguage,
+              isHeadingOrLabel ? { minLetters: 4 } : undefined,
+            );
+          if (detectedUntranslated) {
+            this.recordQualitySignal('untranslatedResponses');
+          }
 
-    if (failure) {
-      throw failure;
-    }
+          // Mixed-language quality gate: detect partially translated content
+          const detectedMixed =
+            !hasFallbackWarning &&
+            !detectedUntranslated &&
+            hasMixedLanguageContent(
+              restored,
+              originalText,
+              options.settings.targetLanguage,
+            );
+          if (detectedMixed) {
+            this.recordQualitySignal('mixedLanguageDetections');
+            this.markItemsMixedLanguage(
+              batch.filter((candidate) => candidate.group.groupKey === item.group.groupKey),
+              '翻訳結果に未翻訳の文が残っています。再試行します。',
+            );
+            executorState.processedJobs += 1;
+            return; // Skip apply and cache — will be retried
+          }
 
-    this.throwIfSessionCancelled(options.sessionId);
+          const dictTranslation = lookupCommonHeading(
+            originalText,
+            options.settings.targetLanguage,
+          );
+          if (dictTranslation && looksUntranslatedShortText(restored, originalText)) {
+            finalRestored = dictTranslation;
+          }
+          if (hasFallbackWarning) {
+            // Restore original HTML instead of applying mixed JP/EN content
+            item.group.records.forEach((record) => {
+              setElementHtmlContent(record.element, record.originalHtml);
+              record.translatedContent = null;
+              record.displayState = 'original';
+            });
+            const fallbackMessage = pendingFallbackWarnings.get(item.group.groupKey);
+            this.markItemsFallback(
+              batch.filter((candidate) => candidate.group.groupKey === item.group.groupKey),
+              fallbackMessage ?? sourceFallbackMessage ?? undefined,
+            );
+            pendingFallbackWarnings.delete(item.group.groupKey);
+          } else {
+            this.applyGroupTranslation(item.group, finalRestored, false);
+          }
+          if (!hasFallbackWarning) {
+            this.captureGlossaryTranslation(item.group, restored, options.runtimeState);
+          }
+          executorState.processedJobs += 1;
+          if (options.settings.cacheEnabled && !hasFallbackWarning && !detectedMixed) {
+            cacheEntries.push({
+              lookup: item.group.cacheLookup,
+              translation: restored,
+            });
+            options.cacheStore?.set(item.group.cacheLookupKey, restored);
+          }
+          this.updateProgress(
+            options.sessionId,
+            executorState.processedJobs,
+            options.totalJobs,
+            'Applying translations...',
+            options.showOverlay,
+          );
+        });
+
+        if (result.usage) {
+          const batchEstimate = toEstimateBatchShape(batch);
+          usageSamples.push({
+            contentMode: batchEstimate.contentMode,
+            estimatedPromptTokens: estimatePromptTokensForBatch(batchEstimate),
+            estimatedCompletionTokens: estimateCompletionTokensForBatch(batchEstimate),
+            usage: result.usage,
+          });
+        }
+
+        this.recordBatchSuccess(batch, options.runtimeState);
+        this.refreshDisplayState();
+        this.recordPageIndexIfNeeded(options.settings);
+
+        if (cacheEntries.length > 0) {
+          this.throwIfSessionCancelled(options.sessionId);
+          cacheWriteTasks.push(setCachedTranslations(cacheEntries));
+        }
+      },
+      onBatchFailure: (batch, error) => {
+        this.recordBatchFailure(batch, error, options.runtimeState);
+      },
+    });
+
     if (cacheWriteTasks.length > 0) {
       await Promise.all(cacheWriteTasks);
     }
@@ -2145,45 +2087,21 @@ export class TranslationController {
             repairRuntimeState,
             this.recordQualitySignal.bind(this),
           );
-          const preparedFragment = restorePreparedContent(
+          const { restoredFragment, missingMarkers } = restoreTranslationFragment({
             translatedFragment,
-            item.restoreContentMode,
-            item.restoreMap,
-          );
-          const normalizedProtectedFragment =
-            item.placeholderTagMap || item.protectedHtmlMap
-              ? tightenProtectedMarkerSpacing(preparedFragment, options.settings.targetLanguage)
-              : preparedFragment;
-          const canonicalProtectedFragment = item.protectedHtmlMap
-            ? canonicalizeProtectedHtmlMarkers(
-                normalizedProtectedFragment,
-                item.protectedHtmlMap,
-              )
-            : normalizedProtectedFragment;
-          let protectedSafeFragment = canonicalProtectedFragment;
-          if (item.protectedHtmlMap) {
-            const { recovered, missingMarkers } = recoverMissingProtectedMarkers(
-              canonicalProtectedFragment,
-              item.protectedHtmlMap,
-              item.preparedContent,
-            );
-            protectedSafeFragment = recovered;
-            if (missingMarkers.length > 0) {
-              this.recordQualitySignal('protectedMarkerFallbackFragments');
-            }
+            restoreContentMode: item.restoreContentMode,
+            restoreMap: item.restoreMap,
+            targetLanguage: options.settings.targetLanguage,
+            preparedContent: item.preparedContent,
+            placeholderTagMap: item.placeholderTagMap,
+            placeholderWrapperPrefix: item.placeholderWrapperPrefix,
+            placeholderWrapperSuffix: item.placeholderWrapperSuffix,
+            skipWrapperRestore: item.skipWrapperRestore,
+            protectedHtmlMap: item.protectedHtmlMap,
+          });
+          if (missingMarkers.length > 0) {
+            this.recordQualitySignal('protectedMarkerFallbackFragments');
           }
-          const placeholderRestoredFragment = item.placeholderTagMap
-            ? restorePlaceholderRichText(protectedSafeFragment, item.placeholderTagMap)
-            : protectedSafeFragment;
-          const wrappedPlaceholderFragment =
-            !item.skipWrapperRestore &&
-            item.placeholderWrapperPrefix &&
-            item.placeholderWrapperSuffix
-              ? `${item.placeholderWrapperPrefix}${placeholderRestoredFragment}${item.placeholderWrapperSuffix}`
-              : placeholderRestoredFragment;
-          const restoredFragment = item.protectedHtmlMap
-            ? restoreProtectedHtml(wrappedPlaceholderFragment, item.protectedHtmlMap)
-            : wrappedPlaceholderFragment;
           fragments.push(restoredFragment);
         }
 
@@ -3040,6 +2958,7 @@ export class TranslationController {
   }
 
   private refreshDisplayState(): void {
+    this.pruneDisconnectedRecords();
     const records = Array.from(this.blocksByElement.values());
     const translatedRecords = records.filter((record) => record.translatedContent);
     const displayedTranslations = translatedRecords.filter(
@@ -3105,6 +3024,7 @@ export class TranslationController {
       queuedGroupKeys: new Set<string>(),
       observedElements: new Map<Element, string>(),
       observer: null,
+      removalObserver: null,
       scrollListener: null,
       processing: false,
       cancelled: false,
@@ -3121,6 +3041,13 @@ export class TranslationController {
           rootMargin: '125% 0px',
         },
       );
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      const removalRoot = this.documentRef.documentElement ?? this.documentRef.body;
+      session.removalObserver = new MutationObserver((mutations) => {
+        this.handleLazyPageRemovals(session, mutations);
+      });
+      session.removalObserver.observe(removalRoot, { childList: true, subtree: true });
     }
 
     session.scrollListener = () => {
@@ -3197,6 +3124,10 @@ export class TranslationController {
       }
 
       const groupKey = session.observedElements.get(entry.target);
+      if (!entry.target.isConnected) {
+        this.stopObservingElement(session, entry.target);
+        return;
+      }
       if (!groupKey || !session.pendingGroups.has(groupKey)) {
         return;
       }
@@ -3231,6 +3162,23 @@ export class TranslationController {
       session.queuedGroupKeys.add(groupKey);
     });
     void this.flushLazyPageSession(session);
+  }
+
+  private handleLazyPageRemovals(
+    session: LazyPageSession,
+    mutations: MutationRecord[],
+  ): void {
+    if (this.lazyPageSession !== session || session.cancelled) {
+      return;
+    }
+
+    mutations.forEach((mutation) => {
+      mutation.removedNodes.forEach((node) => {
+        if (node.nodeType === 1) {
+          this.pruneDetachedElement(node as HTMLElement);
+        }
+      });
+    });
   }
 
   private async flushLazyPageSession(session: LazyPageSession): Promise<void> {
@@ -3436,9 +3384,13 @@ export class TranslationController {
         return;
       }
 
-      session.observer?.unobserve(element);
-      session.observedElements.delete(element);
+      this.stopObservingElement(session, element);
     });
+  }
+
+  private stopObservingElement(session: LazyPageSession, element: Element): void {
+    session.observer?.unobserve(element);
+    session.observedElements.delete(element);
   }
 
   private cancelLazyPageSession(refreshOverlay = true): void {
@@ -3456,6 +3408,9 @@ export class TranslationController {
 
   private cleanupLazyPageSessionResources(session: LazyPageSession): void {
     session.observer?.disconnect();
+    session.observedElements.clear();
+    session.removalObserver?.disconnect();
+    session.removalObserver = null;
     if (session.scrollListener) {
       window.removeEventListener('scroll', session.scrollListener);
       window.removeEventListener('resize', session.scrollListener);
@@ -3484,11 +3439,7 @@ export class TranslationController {
       for (const mutation of mutations) {
         for (const node of Array.from(mutation.removedNodes)) {
           if (node.nodeType === 1) {
-            const el = node as HTMLElement;
-            this.blocksByElement.delete(el);
-            for (const descendant of el.querySelectorAll('*')) {
-              this.blocksByElement.delete(descendant as HTMLElement);
-            }
+            this.pruneDetachedElement(node as HTMLElement);
           }
         }
         if (!hasNewElements) {
@@ -3616,6 +3567,96 @@ export class TranslationController {
     this.lastCompletedScope = null;
     this.dynamicContentTranslating = false;
     this.dynamicContentPendingRescan = false;
+  }
+
+  private pruneDisconnectedRecords(): void {
+    Array.from(this.blocksByElement.keys()).forEach((element) => {
+      if (!element.isConnected) {
+        this.pruneDetachedElement(element);
+      }
+    });
+  }
+
+  private pruneDetachedElement(detachedRoot: HTMLElement): void {
+    if (detachedRoot.isConnected) {
+      return;
+    }
+
+    const belongsToDetachedSubtree = (element: HTMLElement): boolean =>
+      !element.isConnected && (element === detachedRoot || detachedRoot.contains(element));
+
+    this.blocksByElement.forEach((record, element) => {
+      if (belongsToDetachedSubtree(record.element)) {
+        this.blocksByElement.delete(element);
+      }
+    });
+
+    this.pageScans.forEach((scan, scope) => {
+      if (belongsToDetachedSubtree(scan.root)) {
+        this.pageScans.delete(scope);
+        return;
+      }
+
+      const records = scan.records.filter((record) => !belongsToDetachedSubtree(record.element));
+      if (records.length === scan.records.length) {
+        return;
+      }
+
+      scan.records = records;
+      scan.derivedSnapshots.forEach((derived) => {
+        derived.groups = derived.groups.filter((group) => {
+          group.records = group.records.filter(
+            (record) => !belongsToDetachedSubtree(record.element),
+          );
+          return group.records.length > 0;
+        });
+        derived.sourceChars = derived.groups.reduce(
+          (sum, group) => sum + getGroupPreparedChars(group),
+          0,
+        );
+      });
+    });
+
+    if (this.lazyPageSession) {
+      this.pruneLazySessionForDetachedElement(this.lazyPageSession, detachedRoot);
+    }
+  }
+
+  private pruneLazySessionForDetachedElement(
+    session: LazyPageSession,
+    detachedRoot: HTMLElement,
+  ): void {
+    const belongsToDetachedSubtree = (element: HTMLElement): boolean =>
+      !element.isConnected && (element === detachedRoot || detachedRoot.contains(element));
+    const affectedGroupKeys = new Set<string>();
+
+    session.observedElements.forEach((groupKey, element) => {
+      if (element instanceof HTMLElement && belongsToDetachedSubtree(element)) {
+        session.observer?.unobserve(element);
+        session.observedElements.delete(element);
+        affectedGroupKeys.add(groupKey);
+      }
+    });
+
+    session.pendingGroups.forEach((group, groupKey) => {
+      const records = group.records.filter(
+        (record) => !belongsToDetachedSubtree(record.element),
+      );
+      if (records.length === group.records.length && !affectedGroupKeys.has(groupKey)) {
+        return;
+      }
+
+      if (records.length === 0) {
+        session.pendingGroups.delete(groupKey);
+        session.queuedGroupKeys.delete(groupKey);
+        return;
+      }
+
+      group.records = records;
+      group.isVisible = records.some((record) => this.isElementVisible(record.element));
+      group.top = Math.min(...records.map((record) => record.top));
+      group.priorityScore = Math.max(...records.map((record) => record.priorityScore));
+    });
   }
 
   private refreshDerivedSnapshotVisibility(scan: PageScanSnapshot): void {
@@ -4867,27 +4908,6 @@ function getGroupOriginalContent(group: TranslationGroup): string {
     ? firstRecord.originalText
     : firstRecord.originalHtml;
 }
-
-function tightenProtectedMarkerSpacing(content: string, targetLanguage: string): string {
-  if (!/^(ja|zh|ko)\b/i.test(targetLanguage)) {
-    return content;
-  }
-
-  // Remove spaces around markers for CJK, but preserve a space between
-  // a particle (を、は、が、に etc.) and a marker when the marker is followed
-  // by another particle (の、に、で etc.). Without this, "V を [[x1]] の表現"
-  // becomes "Vを[[x1]]の表現" → "Vをの表現" after marker restoration.
-  let result = content
-    .replace(/\s*(\[\[(?:\/?t\d+|x\d+)\]\])\s*/gi, '$1')
-    .replace(/\s+([。、！？])/g, '$1');
-  // Re-insert space: particle + marker + particle → particle + space + marker
-  result = result.replace(
-    /([はがをにもへや])(\[\[(?:x\d+)\]\])([のにでがをはもへ])/gi,
-    '$1 $2$3',
-  );
-  return result;
-}
-
 
 function pickProtectedHtmlMarkersForContent(
   content: string,

@@ -15,6 +15,7 @@ import {
 import { localizeRuntimeError } from '../shared/error-messages';
 import { getPageIndex, removePageIndexEntry, type PageIndexEntry } from '../shared/cache';
 import { addBlockedSite, getBlockedSites, removeBlockedSite } from '../shared/blocked-sites';
+import { addPinnedSite, getPinnedSites, removePinnedSite } from '../shared/pinned-sites';
 import { DEFAULT_SETTINGS, MODEL_PRESETS, VERIFIED_MODELS, loadSettings, normalizeSettings, saveSettings } from '../shared/settings';
 import type {
   BuiltinModelPreset,
@@ -84,6 +85,7 @@ export function PopupApp() {
   const [slideView, setSlideView] = useState<SlideView>('main');
   const [pageIndex, setPageIndex] = useState<Record<string, PageIndexEntry>>({});
   const [blockedSites, setBlockedSites] = useState<string[]>([]);
+  const [pinnedSites, setPinnedSites] = useState<string[]>([]);
   const [customModelSearch, setCustomModelSearch] = useState<string | null>(null);
   const activeTabIdRef = useRef<number | null>(null);
 
@@ -109,7 +111,10 @@ export function PopupApp() {
     if (slideView === 'history') {
       void getPageIndex().then(setPageIndex);
     } else if (slideView === 'settings') {
-      void getBlockedSites().then(setBlockedSites);
+      void Promise.all([getBlockedSites(), getPinnedSites()]).then(([blocked, pinned]) => {
+        setBlockedSites(blocked);
+        setPinnedSites(pinned);
+      });
     }
   }, [slideView]);
 
@@ -131,6 +136,9 @@ export function PopupApp() {
   const canResumeCancelledTranslation = tabState?.status === 'cancelled' && Boolean(tabState.hasTranslations);
   const canTranslateCurrentPage = isSupportedPageUrl(activeTabUrl);
   const isUnavailablePage = !loading && !canTranslateCurrentPage;
+  const currentHostname = resolveHostname(activeTabUrl);
+  const currentSiteBlocked = currentHostname !== null && blockedSites.includes(currentHostname);
+  const currentSitePinned = currentHostname !== null && pinnedSites.includes(currentHostname);
   const popupMode: PopupMode = isUnavailablePage ? 'unavailable'
     : missingApiKey ? 'setup'
     : isActive ? 'active'
@@ -151,10 +159,17 @@ export function PopupApp() {
   async function initialize(): Promise<void> {
     setLoading(true);
     try {
-      const [storedSettings, activeTab] = await Promise.all([loadSettings(), getActiveTabInfo()]);
+      const [storedSettings, activeTab, storedBlockedSites, storedPinnedSites] = await Promise.all([
+        loadSettings(),
+        getActiveTabInfo(),
+        getBlockedSites(),
+        getPinnedSites(),
+      ]);
       setSettings(storedSettings);
       setActiveTabId(activeTab.id);
       setActiveTabUrl(activeTab.url);
+      setBlockedSites(storedBlockedSites);
+      setPinnedSites(storedPinnedSites);
       setHasHydrated(true);
       if (activeTab.id !== null) {
         const stateResponse = (await chrome.runtime.sendMessage({ type: 'GET_TAB_SESSION_STATE', tabId: activeTab.id })) as TabStateResponse;
@@ -288,19 +303,50 @@ export function PopupApp() {
     } finally { setWorking(false); }
   }
 
-  async function handleBlockCurrentSite(): Promise<void> {
+  async function handleToggleBlockCurrentSite(): Promise<void> {
     if (!activeTabUrl) return;
     try {
       const hostname = new URL(activeTabUrl).hostname;
+      if (blockedSites.includes(hostname)) {
+        await removeBlockedSite(hostname);
+        setBlockedSites((prev) => prev.filter((s) => s !== hostname));
+        showStatus(`${hostname} のブロックを解除しました。`, 'success');
+        return;
+      }
+
       await addBlockedSite(hostname);
       setBlockedSites((prev) => prev.includes(hostname) ? prev : [...prev, hostname]);
+      setPinnedSites((prev) => prev.filter((s) => s !== hostname));
       showStatus(`${hostname} を翻訳しないサイトに追加しました。`, 'success');
+    } catch { /* invalid URL */ }
+  }
+
+  async function handleTogglePinCurrentSite(): Promise<void> {
+    if (!activeTabUrl) return;
+    try {
+      const hostname = new URL(activeTabUrl).hostname;
+      if (pinnedSites.includes(hostname)) {
+        await removePinnedSite(hostname);
+        setPinnedSites((prev) => prev.filter((s) => s !== hostname));
+        showStatus(`${hostname} の常時表示を解除しました。`, 'success');
+        return;
+      }
+
+      await addPinnedSite(hostname);
+      setPinnedSites((prev) => prev.includes(hostname) ? prev : [...prev, hostname]);
+      setBlockedSites((prev) => prev.filter((s) => s !== hostname));
+      showStatus(`${hostname} では翻訳アイコンを常に表示します。`, 'success');
     } catch { /* invalid URL */ }
   }
 
   async function handleUnblockSite(hostname: string): Promise<void> {
     await removeBlockedSite(hostname);
     setBlockedSites((prev) => prev.filter((s) => s !== hostname));
+  }
+
+  async function handleUnpinSite(hostname: string): Promise<void> {
+    await removePinnedSite(hostname);
+    setPinnedSites((prev) => prev.filter((s) => s !== hostname));
   }
 
   async function handleRemoveFromPageIndex(url: string): Promise<void> {
@@ -508,9 +554,19 @@ export function PopupApp() {
                           キャッシュを削除して再翻訳
                         </button>
                       ) : (
-                        <button type="button" className="button-link" onClick={() => void handleBlockCurrentSite()}>
-                          このサイトを翻訳しない
-                        </button>
+                        <>
+                          <button type="button" className="button-link button-link-icon" onClick={() => void handleTogglePinCurrentSite()}>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M9 4v6l-2 4h10l-2-4V4" />
+                              <path d="M12 14v6" />
+                              <path d="M8 4h8" />
+                            </svg>
+                            {currentSitePinned ? 'このサイトの常時表示をやめる' : 'このサイトでは常に表示'}
+                          </button>
+                          <button type="button" className="button-link button-link-quiet" onClick={() => void handleToggleBlockCurrentSite()}>
+                            {currentSiteBlocked ? 'このサイトのブロックを解除' : 'このサイトを翻訳しない'}
+                          </button>
+                        </>
                       )}
                     </>
                   )}
@@ -731,6 +787,20 @@ export function PopupApp() {
                   ))}
                 </div>
               )}
+
+              {pinnedSites.length > 0 && (
+                <div className="settings-section">
+                  <h3 className="section-title">常に表示するサイト</h3>
+                  {pinnedSites.map((site) => (
+                    <div className="cache-page-item" key={site}>
+                      <span className="cache-page-url" style={{ color: 'var(--text)' }}>{site}</span>
+                      <button type="button" className="button button-muted cache-delete-button" onClick={() => void handleUnpinSite(site)}>
+                        解除
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </section>
         )}
@@ -764,6 +834,15 @@ async function getActiveTabInfo(): Promise<{ id: number | null; url: string | nu
 function isSupportedPageUrl(url: string | null): boolean {
   if (!url) return false;
   return !['chrome://', 'chrome-extension://', 'edge://', 'about:'].some((p) => url.startsWith(p));
+}
+
+function resolveHostname(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
 }
 
 function formatEstimatedCost(cost: number): string {

@@ -2,8 +2,9 @@ import { waitFor } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import { TranslationController } from '../src/content/translation-controller';
 import type { DebugBlocksResponse } from '../src/shared/messages';
+import { PAGE_LANGUAGE_VERDICTS_KEY } from '../src/shared/page-language-verdicts';
 import { saveSettings } from '../src/shared/settings';
-import { emitIntersection, getChromeMock } from './setup';
+import { emitIntersection, getChromeMock, getObservedIntersectionTargetCount } from './setup';
 import {
   createSettings,
   getWidgetHost,
@@ -158,6 +159,11 @@ describe('TranslationController', () => {
       },
     );
 
+    await chrome.storage.local.set({
+      [PAGE_LANGUAGE_VERDICTS_KEY]: {
+        [window.location.hostname]: { verdict: 'foreign', updatedAt: Date.now() },
+      },
+    });
     void new TranslationController(document);
     const lead = document.getElementById('lead') as HTMLElement;
     selectElementContents(lead);
@@ -397,8 +403,9 @@ describe('TranslationController', () => {
       scope: 'main',
     });
     expect(translateResponse.ok).toBe(true);
-    // 3 original reads (calibration, cache lookup, cache index) + 1 from page index recording
-    expect(chromeMock.storage.local.get).toHaveBeenCalledTimes(4);
+    // 3 original reads (calibration, cache lookup, cache index) + 1 page-index write read
+    // + 2 overlay startup reads for cached page-language verdict and pinned-site state.
+    expect(chromeMock.storage.local.get).toHaveBeenCalledTimes(6);
   });
 
   it('sanitizes dangerous html returned by the provider before applying it to the page', async () => {
@@ -622,12 +629,17 @@ describe('TranslationController', () => {
     expect(visible.textContent).toBe('Visible text. [ja]');
     expect(below.textContent).toBe('Below the fold.');
     expect(getWidgetHost().dataset.widgetState).toBe('resting');
+    expect(getWidgetHost().dataset.visible).toBe('true');
+    await waitFor(() => {
+      expect(getWidgetHost().dataset.visible).toBe('false');
+    }, { timeout: 2500 });
 
     emitIntersection(below, true);
     await waitFor(() => {
       expect(deferredBatch.resolve).not.toBeNull();
     });
     expect(getWidgetHost().dataset.widgetState).toBe('working');
+    expect(getWidgetHost().dataset.visible).toBe('true');
     if (deferredBatch.resolve) {
       deferredBatch.resolve({
         ok: true,
@@ -648,6 +660,72 @@ describe('TranslationController', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 2300));
     expect(getWidgetHost().dataset.widgetState).toBe('resting');
+    expect(getWidgetHost().dataset.visible).toBe('false');
+  });
+
+  it('prunes removed lazy blocks from observer state before they intersect', async () => {
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            <p id="visible">Visible text.</p>
+            <p id="below">Below the fold.</p>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const visible = document.getElementById('visible') as HTMLElement;
+    const below = document.getElementById('below') as HTMLElement;
+    setRect(visible, 24);
+    setRect(below, 2600);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: false });
+    const providerCalls: string[][] = [];
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: { type: string; request?: { fragments: string[] } }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          providerCalls.push(message.request.fragments);
+          return {
+            ok: true,
+            result: {
+              translations: message.request.fragments.map((fragment) => `${fragment} [ja]`),
+            },
+          };
+        }
+
+        return { ok: true };
+      },
+    );
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    expect(response.ok).toBe(true);
+    expect(providerCalls).toEqual([['Visible text.']]);
+    expect(getObservedIntersectionTargetCount()).toBe(1);
+
+    below.remove();
+
+    await waitFor(() => {
+      expect(getObservedIntersectionTargetCount()).toBe(0);
+    });
+
+    emitIntersection(below, true);
+
+    await Promise.resolve();
+    expect(providerCalls).toEqual([['Visible text.']]);
   });
 
   it('flushes remaining lazy groups when the page reaches the bottom', async () => {
