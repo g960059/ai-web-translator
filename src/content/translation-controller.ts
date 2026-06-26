@@ -57,6 +57,7 @@ import {
   recordTranslationUsageSamples,
   type EstimateCalibrationSnapshot,
 } from '../shared/estimate-calibration';
+import { hashStringSync } from '../shared/hash';
 import { logWithContext } from '../shared/debug-log';
 import { isRetryableRuntimeError, localizeRuntimeError } from '../shared/error-messages';
 import { loadSettings, normalizeSettings, SETTINGS_STORAGE_KEY } from '../shared/settings';
@@ -119,6 +120,7 @@ interface TranslationGroup {
     protectedHtmlMap?: Record<string, string>;
   }>;
   normalizedSource: string;
+  protectedSourceSignature?: string;
   joiner: string;
   cacheLookup: TranslationCacheLookup;
   cacheLookupKey: string;
@@ -1416,7 +1418,10 @@ export class TranslationController {
             ? '\n[[AIWEBTX_TEXT_SPLIT]]\n'
             : '\n[[AIWEBTX_HTML_SPLIT]]\n',
         );
-      const groupKey = `${requestContentMode}:${normalizedSource}`;
+      const protectedSourceSignature = buildProtectedSourceSignature(requestFragments);
+      const groupKey = protectedSourceSignature
+        ? `${requestContentMode}:${protectedSourceSignature}:${normalizedSource}`
+        : `${requestContentMode}:${normalizedSource}`;
       const existing = groups.get(groupKey);
       if (existing) {
         existing.records.push(record);
@@ -1439,6 +1444,7 @@ export class TranslationController {
         style: settings.style,
         contentMode: requestContentMode,
         normalizedSource,
+        protectedSourceSignature,
       };
 
       groups.set(groupKey, {
@@ -1446,6 +1452,7 @@ export class TranslationController {
         contentMode: requestContentMode,
         requestFragments,
         normalizedSource,
+        protectedSourceSignature,
         joiner: record.contentMode === 'text' ? textJoiner : '',
         cacheLookup,
         cacheLookupKey: serializeTranslationCacheLookup(cacheLookup),
@@ -4903,6 +4910,22 @@ function pickProtectedHtmlMarkersForContent(
   }
 
   return Object.fromEntries(matchedEntries);
+}
+
+function buildProtectedSourceSignature(
+  fragments: TranslationGroup['requestFragments'],
+): string | undefined {
+  const entries = fragments.flatMap((fragment, fragmentIndex) =>
+    Object.entries(fragment.protectedHtmlMap ?? {})
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([marker, html]) => [fragmentIndex, marker, html] as const),
+  );
+
+  if (entries.length === 0) {
+    return undefined;
+  }
+
+  return hashStringSync(JSON.stringify(entries));
 }
 
 function isPlaceholderPathWorthUsing(options: {

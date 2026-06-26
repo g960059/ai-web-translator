@@ -32,6 +32,7 @@ export interface TranslationCacheLookup {
   style: ExtensionSettings['style'];
   contentMode: TranslationContentMode;
   normalizedSource: string;
+  protectedSourceSignature?: string;
 }
 
 export function serializeTranslationCacheLookup(lookup: TranslationCacheLookup): string {

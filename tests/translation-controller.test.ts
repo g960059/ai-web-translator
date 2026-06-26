@@ -1670,6 +1670,103 @@ describe('TranslationController', () => {
     );
   });
 
+  it('keeps distinct protected math blocks with identical markerized captions separate', async () => {
+    const caption =
+      '(extension ratio, as in e.g. [37]) This equation caption repeats the same clinical mechanics note so the paragraph is collected as its own block while the markerized source text remains identical across equations. '.repeat(2);
+    const renderBlock = (mathName: string, source: string, alt: string) => `
+      <p class="equation-block">
+        <span class="mwe-math-element">
+          <span class="mwe-math-mathml-inline" style="display: none;"><math><mi>${mathName}</mi></math></span>
+          <img class="mwe-math-fallback-image-inline" src="/math/${source}.svg" alt="${alt}" />
+        </span>
+        ${caption}
+      </p>
+    `;
+
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            ${renderBlock('L', 'first-equation', 'first equation')}
+            ${renderBlock('S', 'second-equation', 'second equation')}
+          </main>
+        </body>
+      </html>
+    `);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: true, targetLanguage: 'ja' });
+    const providerFragments: string[] = [];
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: { type: string; request?: { fragments: string[] } }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          providerFragments.push(...message.request.fragments);
+          return {
+            ok: true,
+            result: {
+              translations: message.request.fragments.map((fragment) =>
+                fragment.replace(
+                  /\(extension ratio, as in e\.?\s*g\. \[37\]\)/g,
+                  '（伸長比、例 [37]）',
+                ),
+              ),
+            },
+          };
+        }
+
+        return { ok: true };
+      },
+    );
+
+    const firstController = new TranslationController(document);
+    const firstResponse = await firstController.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    expect(firstResponse.ok).toBe(true);
+    expect(providerFragments.length).toBeGreaterThanOrEqual(2);
+    const providerFragmentCountAfterFirstPage = providerFragments.length;
+
+    const translatedBlocks = Array.from(document.querySelectorAll<HTMLElement>('.equation-block'));
+    expect(translatedBlocks).toHaveLength(2);
+    expect(translatedBlocks[0].innerHTML).toContain('/math/first-equation.svg');
+    expect(translatedBlocks[0].innerHTML).not.toContain('/math/second-equation.svg');
+    expect(translatedBlocks[1].innerHTML).toContain('/math/second-equation.svg');
+    expect(translatedBlocks[1].innerHTML).not.toContain('/math/first-equation.svg');
+
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            ${renderBlock('T', 'third-equation', 'third equation')}
+          </main>
+        </body>
+      </html>
+    `);
+
+    const secondController = new TranslationController(document);
+    const secondResponse = await secondController.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    expect(secondResponse.ok).toBe(true);
+    expect(providerFragments.length).toBeGreaterThan(providerFragmentCountAfterFirstPage);
+    const thirdBlock = document.querySelector('.equation-block') as HTMLElement;
+    expect(thirdBlock.innerHTML).toContain('/math/third-equation.svg');
+    expect(thirdBlock.innerHTML).not.toContain('/math/first-equation.svg');
+  });
+
   it('falls back to the original protected fragment when provider output drops math markers', async () => {
     setDocumentHtml(`
       <!DOCTYPE html>
