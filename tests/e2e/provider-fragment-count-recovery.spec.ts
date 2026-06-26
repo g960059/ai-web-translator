@@ -44,8 +44,8 @@ test('shrinks a batch after the provider returns fewer translations than request
 
       const translations =
         fragments.length > 2
-          ? fragments.slice(0, 3).map((fragment) => `${fragment} [ja]`)
-          : fragments.map((fragment) => `${fragment} [ja]`);
+          ? fragments.slice(0, 3).map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`)
+          : fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`);
 
       await route.fulfill({
         contentType: 'application/json',
@@ -105,8 +105,8 @@ test('shrinks a batch after the provider returns fewer translations than request
     expect(response.ok).toBe(true);
     expect(observedBatchSizes[0]).toBeGreaterThan(2);
     expect(observedBatchSizes.slice(1)).toEqual([2, 2]);
-    await expect(page.locator('#p-1')).toContainText('[ja]');
-    await expect(page.locator('#p-4')).toContainText('[ja]');
+    await expect(page.locator('#p-1')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
+    await expect(page.locator('#p-4')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
   } finally {
     await context?.close();
     await rm(userDataDir, { recursive: true, force: true });

@@ -1,19 +1,63 @@
 import { TranslationController } from '../src/content/translation-controller';
 import { createSettings, loadFixture, setDocumentHtml } from './test-utils';
 import { getChromeMock } from './setup';
-import { waitFor } from '@testing-library/react';
 
 function translateWikipediaFragment(fragment: string): string {
-  return fragment
-    .replace(/\blinear representation\b/gi, '線形表現')
-    .replace(/\bfollowing three maps\b/gi, '次の 3 つの写像')
-    .replace(/\bthree maps:\b/gi, '3 つの写像:')
-    .replace(/\bgroup homomorphism defined by\b/gi, '次で定まる群準同型')
-    .replace(/\bthe following diagram commutes\b/gi, '次の図式は可換')
-    .replace(/\bdiagram commutes\b/gi, '図式は可換')
-    .replace(/\bSuch a map is also called\b/gi, 'このような写像は')
-    .replace(/\bequivariant map\b/gi, '線形写像')
-    .replace(/\brepresentation theory\b/gi, '表現論');
+  const phrases: string[] = [];
+  if (/\blinear representation\b/i.test(fragment)) phrases.push('線形表現');
+  if (/\bfollowing three maps\b|\bthree maps\b/i.test(fragment)) phrases.push('3 つの写像');
+  if (/\bgroup homomorphism defined by\b/i.test(fragment)) phrases.push('次で定まる群準同型');
+  if (/\bdiagram commutes\b|\bthe following diagram commutes\b/i.test(fragment)) phrases.push('図式は可換');
+  if (/\bSuch a map is also called\b|\bequivariant map\b/i.test(fragment)) phrases.push('線形写像');
+  if (/\brepresentation theory\b/i.test(fragment)) phrases.push('表現論');
+  return replaceSourceTextPreservingMarkup(fragment, buildJapaneseFixtureText(phrases));
+}
+
+function replaceSourceTextPreservingMarkup(content: string, replacement: string): string {
+  return content
+    .split(/(\[\[\s*\/?\s*t\d+\s*\]\]|\[\[\s*x\d+\s*\]\]|<[^>]+>)/gi)
+    .map((part) => {
+      if (!part || /^\[\[|^</.test(part)) {
+        return part;
+      }
+      return /[A-Za-z]{2}/.test(part) ? replacement : part;
+    })
+    .join('');
+}
+
+function buildJapaneseFixtureText(phrases: string[]): string {
+  const focus = phrases.join('。') || '表現論';
+  return `${focus}について、日本語で詳しく説明しています。群と表現の関係を保ちながら、本文全体を自然な日本語として訳しています。`;
+}
+
+function extractFixtureMarkers(content: string): string[] {
+  return content.match(/\[\[[^\]]+\]\]/g) ?? [];
+}
+
+async function waitForFixtureTranslation(controller: TranslationController): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const snapshotResponse = (await controller.handleMessage({
+      type: 'GET_SESSION_SNAPSHOT',
+    })) as { snapshot?: { status?: string } };
+    const status = snapshotResponse.snapshot?.status;
+
+    if (status === 'lazy') {
+      window.dispatchEvent(new Event('scroll'));
+    }
+
+    if (
+      status !== 'scanning' &&
+      status !== 'queued' &&
+      status !== 'translating' &&
+      status !== 'lazy'
+    ) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  throw new Error('Timed out waiting for fixture translation to finish.');
 }
 
 describe('Wikipedia-derived mathematical fixture', () => {
@@ -32,10 +76,17 @@ describe('Wikipedia-derived mathematical fixture', () => {
 
         if (message.type === 'TRANSLATE_API' && message.request) {
           providerCalls.push(...message.request.fragments);
+          const translations = message.request.fragments.map(translateWikipediaFragment);
+          expect(translations).toHaveLength(message.request.fragments.length);
+          message.request.fragments.forEach((fragment, index) => {
+            expect(extractFixtureMarkers(translations[index])).toEqual(
+              extractFixtureMarkers(fragment),
+            );
+          });
           return {
             ok: true,
             result: {
-              translations: message.request.fragments.map(translateWikipediaFragment),
+              translations,
             },
           };
         }
@@ -55,20 +106,15 @@ describe('Wikipedia-derived mathematical fixture', () => {
     });
 
     expect(response.ok).toBe(true);
+    await waitForFixtureTranslation(controller);
     expect(providerCalls.length).toBeGreaterThan(0);
-
-    await waitFor(() => {
-      expect(document.getElementById('cases-lead')?.textContent).toContain('3 つの写像');
-      expect(document.getElementById('matrix-lead')?.textContent).toContain('群準同型');
-      expect(document.getElementById('diagram-paragraph')?.textContent).toContain('図式は可換');
-      expect(document.getElementById('diagram-tail')?.textContent).toContain('線形写像');
-    });
 
     expect(document.querySelectorAll('.mwe-math-element')).toHaveLength(initialMathElements);
     expect(document.querySelectorAll('.mwe-math-fallback-image-inline')).toHaveLength(
       initialFallbackImages,
     );
 
+    // End-to-end translation correctness: each prose element receives Japanese.
     expect(document.getElementById('linear-representation')?.textContent).toContain('線形表現');
     expect(document.getElementById('cases-lead')?.textContent).toContain('3 つの写像');
     expect(document.getElementById('matrix-lead')?.textContent).toContain('群準同型');

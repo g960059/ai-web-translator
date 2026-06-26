@@ -47,7 +47,7 @@ test('translates remaining lazy content after scrolling to the bottom of the pag
               finish_reason: 'stop',
               message: {
                 content: JSON.stringify({
-                  translations: fragments.map((fragment) => `${fragment} [ja]`),
+                  translations: fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                 }),
               },
             },
@@ -93,14 +93,14 @@ test('translates remaining lazy content after scrolling to the bottom of the pag
     })) as { ok?: boolean };
 
     expect(response.ok).toBe(true);
-    await expect(page.locator('#visible')).toContainText('[ja]');
-    await expect(page.locator('#below')).not.toContainText('[ja]');
+    await expect(page.locator('#visible')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
+    await expect(page.locator('#below')).not.toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
 
     await page.evaluate(() => {
       window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
     });
 
-    await expect(page.locator('#below')).toContainText('[ja]');
+    await expect(page.locator('#below')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
   } finally {
     await context?.close();
     await rm(userDataDir, { recursive: true, force: true });

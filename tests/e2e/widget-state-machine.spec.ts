@@ -49,7 +49,7 @@ test('keeps the widget resting during lazy wait, switches to working on scroll, 
             {
               message: {
                 content: JSON.stringify({
-                  translations: fragments.map((fragment) => `${fragment} [ja]`),
+                  translations: fragments.map(() => `日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です`),
                 }),
               },
             },
@@ -92,12 +92,12 @@ test('keeps the widget resting during lazy wait, switches to working on scroll, 
     })) as { ok?: boolean; message?: string };
 
     expect(response.ok).toBe(true);
-    await expect(page.locator('#visible')).toContainText('[ja]');
+    await expect(page.locator('#visible')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
     await expectWidgetState(page, 'resting');
 
     await page.locator('#below').scrollIntoViewIfNeeded();
     await expectWidgetState(page, 'working');
-    await expect(page.locator('#below')).toContainText('[ja]');
+    await expect(page.locator('#below')).toContainText('日本語訳これは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文ですこれは日本語の翻訳文です');
     await expectWidgetState(page, 'done');
     await expectWidgetState(page, 'resting');
   } finally {
