@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import { PopupApp } from '../src/popup/PopupApp';
 import { SETTINGS_STORAGE_KEY } from '../src/shared/settings';
@@ -55,6 +55,116 @@ describe('PopupApp', () => {
         [SETTINGS_STORAGE_KEY]: expect.objectContaining({ style: 'source-like' }),
       });
     });
+  });
+
+  it('switches between the two saved model profiles from the main view', async () => {
+    const chromeMock = getChromeMock();
+
+    await chrome.storage.local.set({
+      [SETTINGS_STORAGE_KEY]: {
+        provider: 'openrouter',
+        apiKey: 'stored-key',
+        model: 'openai/gpt-5.6-luna',
+        modelProfile: 'economy',
+        qualityModelId: 'openai/gpt-5.6-terra',
+        economyModelId: 'openai/gpt-5.6-luna',
+        targetLanguage: 'ja',
+        style: 'auto',
+        translateFullPage: true,
+        cacheEnabled: true,
+        showOriginalOnHover: true,
+      },
+    });
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(async (message: { type: string }) => {
+      if (message.type === 'GET_TAB_SESSION_STATE') return { ok: true };
+      if (message.type === 'GET_PROVIDER_MODELS') {
+        return {
+          ok: true,
+          models: [
+            { id: 'openai/gpt-5.6-terra', name: 'OpenAI: GPT-5.6 Terra' },
+            { id: 'openai/gpt-5.6-luna', name: 'OpenAI: GPT-5.6 Luna' },
+          ],
+        };
+      }
+      return { ok: true };
+    });
+    (chromeMock.tabs.query as any).mockResolvedValue([{ id: 1, url: 'https://example.com/' }]);
+    (chromeMock.tabs.sendMessage as any).mockImplementation(async (_tabId: number, message: { type: string }) => {
+      if (message.type === 'GET_SELECTION_STATE') return { ok: true, hasSelection: false };
+      return { ok: true, analysis: { blockCount: 4, uniqueBlockCount: 3, visibleBlockCount: 2, sourceChars: 800, estimatedInputTokens: 200, estimatedOutputTokens: 200, estimatedCacheHitRatio: 0 } };
+    });
+
+    render(<PopupApp />);
+
+    const qualityProfile = await screen.findByRole('radio', { name: /高品質/ });
+    const economyProfile = screen.getByRole('radio', { name: /低価格/ });
+    expect(economyProfile).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(qualityProfile);
+
+    await waitFor(() => {
+      expect(chrome.storage.local.set).toHaveBeenCalledWith({
+        [SETTINGS_STORAGE_KEY]: expect.objectContaining({
+          modelProfile: 'quality',
+          model: 'openai/gpt-5.6-terra',
+        }),
+      });
+    });
+    expect(qualityProfile).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('lets either model slot accept a newly released OpenRouter model ID', async () => {
+    const chromeMock = getChromeMock();
+
+    await chrome.storage.local.set({
+      [SETTINGS_STORAGE_KEY]: {
+        provider: 'openrouter',
+        apiKey: 'stored-key',
+        model: 'openai/gpt-5.6-luna',
+        modelProfile: 'economy',
+        qualityModelId: 'openai/gpt-5.6-terra',
+        economyModelId: 'openai/gpt-5.6-luna',
+        targetLanguage: 'ja',
+        style: 'auto',
+        translateFullPage: true,
+        cacheEnabled: true,
+        showOriginalOnHover: true,
+      },
+    });
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(async (message: { type: string }) => {
+      if (message.type === 'GET_TAB_SESSION_STATE') return { ok: true };
+      if (message.type === 'GET_PROVIDER_MODELS') return { ok: true, models: [] };
+      return { ok: true };
+    });
+    (chromeMock.tabs.query as any).mockResolvedValue([{ id: 1, url: 'https://example.com/' }]);
+    (chromeMock.tabs.sendMessage as any).mockImplementation(async (_tabId: number, message: { type: string }) => {
+      if (message.type === 'GET_SELECTION_STATE') return { ok: true, hasSelection: false };
+      return { ok: true, analysis: { blockCount: 1, uniqueBlockCount: 1, visibleBlockCount: 1, sourceChars: 100, estimatedInputTokens: 25, estimatedOutputTokens: 25, estimatedCacheHitRatio: 0 } };
+    });
+
+    render(<PopupApp />);
+
+    fireEvent.click(await screen.findByLabelText('設定'));
+    const qualityCard = screen.getByRole('button', { name: /高品質 精度を優先/ }).closest('.model-slot-card');
+    expect(qualityCard).not.toBeNull();
+    fireEvent.click(within(qualityCard as HTMLElement).getByRole('button', { name: '変更' }));
+    fireEvent.change(screen.getByLabelText('OpenRouter のモデル名またはID'), {
+      target: { value: 'vendor/monthly-new-model' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /入力したIDを設定/ }));
+
+    await waitFor(() => {
+      expect(chrome.storage.local.set).toHaveBeenCalledWith({
+        [SETTINGS_STORAGE_KEY]: expect.objectContaining({
+          qualityModelId: 'vendor/monthly-new-model',
+          modelProfile: 'economy',
+          model: 'openai/gpt-5.6-luna',
+        }),
+      });
+    });
+    expect(within(qualityCard as HTMLElement).getByText('vendor/monthly-new-model')).toBeInTheDocument();
   });
 
   it('shows an unavailable-page state instead of a dead primary action', async () => {

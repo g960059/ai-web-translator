@@ -15,10 +15,10 @@ import {
 import { localizeRuntimeError } from '../shared/error-messages';
 import { getPageIndex, removePageIndexEntry, type PageIndexEntry } from '../shared/cache';
 import { addBlockedSite, getBlockedSites, removeBlockedSite } from '../shared/blocked-sites';
-import { DEFAULT_SETTINGS, MODEL_PRESETS, VERIFIED_MODELS, loadSettings, normalizeSettings, saveSettings } from '../shared/settings';
+import { DEFAULT_SETTINGS, MODEL_PROFILES, VERIFIED_MODELS, loadSettings, normalizeSettings, saveSettings } from '../shared/settings';
 import type {
-  BuiltinModelPreset,
   ExtensionSettings,
+  ModelProfile,
   PageAnalysis,
   PageDisplayState,
   ProviderModelInfo,
@@ -84,8 +84,10 @@ export function PopupApp() {
   const [slideView, setSlideView] = useState<SlideView>('main');
   const [pageIndex, setPageIndex] = useState<Record<string, PageIndexEntry>>({});
   const [blockedSites, setBlockedSites] = useState<string[]>([]);
-  const [customModelSearch, setCustomModelSearch] = useState<string | null>(null);
+  const [editingModelProfile, setEditingModelProfile] = useState<ModelProfile | null>(null);
+  const [modelSearch, setModelSearch] = useState('');
   const activeTabIdRef = useRef<number | null>(null);
+  const modelSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     void initialize();
@@ -98,6 +100,11 @@ export function PopupApp() {
   }, []);
 
   useEffect(() => { activeTabIdRef.current = activeTabId; }, [activeTabId]);
+
+  useEffect(() => {
+    if (editingModelProfile === null) return;
+    modelSearchInputRef.current?.focus({ preventScroll: true });
+  }, [editingModelProfile]);
 
   useEffect(() => {
     if (!statusMessage || statusTone === 'error') return;
@@ -182,6 +189,21 @@ export function PopupApp() {
       setConfirmClearAll(false);
       return next;
     });
+  }
+
+  function updateProfileModel(profile: ModelProfile, modelId: string): void {
+    const normalizedModelId = modelId.trim();
+    if (!normalizedModelId) return;
+    updateSettings(profile === 'quality'
+      ? { qualityModelId: normalizedModelId }
+      : { economyModelId: normalizedModelId });
+    setEditingModelProfile(null);
+    setModelSearch('');
+  }
+
+  function toggleModelEditor(profile: ModelProfile): void {
+    setEditingModelProfile((current) => current === profile ? null : profile);
+    setModelSearch('');
   }
 
   function showStatus(message: string, tone: 'info' | 'success' | 'error' = 'info'): void {
@@ -395,32 +417,31 @@ export function PopupApp() {
             ) : (
               /* Unified layout: ready / active / translated share 5 fixed slots */
               <>
-                {/* Slot 1: Model segment — always visible, disabled when not ready */}
+                {/* Slot 1: Two user-managed model profiles */}
                 <div className="segment-group" {...(popupMode !== 'ready' ? { inert: '' } : {})}>
-                  {settings.modelPreset === 'custom' ? (
-                    <div className="custom-model-indicator">
-                      <span className="custom-model-label">カスタム: <span className="custom-model-name">{settings.customModelId || '未設定'}</span></span>
-                      <button type="button" className="button-link" onClick={() => setSlideView('settings')}>変更</button>
-                    </div>
-                  ) : (
-                    <div className="segment-control" style={{ '--cols': 3 } as React.CSSProperties}>
-                      {(Object.keys(MODEL_PRESETS) as BuiltinModelPreset[]).map((preset) => (
+                  <div className="model-profile-switch" role="radiogroup" aria-label="翻訳モデル">
+                    {(['quality', 'economy'] as ModelProfile[]).map((profile) => {
+                      const modelId = getProfileModelId(settings, profile);
+                      return (
                         <button
-                          key={preset}
+                          key={profile}
                           type="button"
-                          className="segment-button"
-                          data-selected={settings.modelPreset === preset}
-                          onClick={() => updateSettings({ modelPreset: preset })}
-                          title={MODEL_PRESETS[preset].description}
+                          role="radio"
+                          aria-checked={settings.modelProfile === profile}
+                          className="model-profile-button"
+                          data-selected={settings.modelProfile === profile}
+                          onClick={() => updateSettings({ modelProfile: profile })}
+                          title={`${MODEL_PROFILES[profile].label}: ${modelId}`}
                         >
-                          {MODEL_PRESETS[preset].label}
-                          {MODEL_PRESETS[preset].badge && (
-                            <span className="preset-badge">{MODEL_PRESETS[preset].badge}</span>
-                          )}
+                          <span className="model-profile-heading">
+                            <span>{MODEL_PROFILES[profile].label}</span>
+                            {settings.modelProfile === profile && <span className="model-profile-active">使用中</span>}
+                          </span>
+                          <span className="model-profile-model">{formatModelName(modelId, models)}</span>
                         </button>
-                      ))}
-                    </div>
-                  )}
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Slot 2: Hero area — morphs by state */}
@@ -458,7 +479,7 @@ export function PopupApp() {
                       </div>
                     </div>
                   ) : (
-                    <button className="button button-primary button-hero" onClick={() => void handleStartPageTranslation()} disabled={working || loading || (settings.modelPreset === 'custom' && !settings.customModelId.trim())}>
+                    <button className="button button-primary button-hero" onClick={() => void handleStartPageTranslation()} disabled={working || loading}>
                       {canResumeCancelledTranslation ? '続きを再開する' : 'このページを翻訳する'}
                     </button>
                   )}
@@ -595,17 +616,105 @@ export function PopupApp() {
             </header>
             <div className="slide-body">
               <div className="settings-section">
-                <h3 className="section-title">接続</h3>
-                <label className="field">
-                  <span>OpenRouter API Key</span>
-                  <input type="password" value={settings.apiKey} onChange={(e) => updateSettings({ apiKey: e.target.value })} placeholder="sk-or-v1-..." />
-                </label>
-                <button type="button" className="button button-secondary" onClick={() => void handleValidateApiKey()} disabled={!settings.apiKey.trim() || apiKeyValidation === 'checking'}>
-                  {apiKeyValidation === 'checking' ? '確認中...' : '接続を確認'}
-                </button>
-                {apiKeyValidation === 'invalid' && apiKeyError && <p className="soft-note soft-note-error">{apiKeyError}</p>}
-                {apiKeyValidation === 'valid' && <p className="soft-note" style={{ color: 'var(--green-text)' }}>接続 OK</p>}
-                <a className="button button-secondary button-link-card" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">OpenRouter で API Key を作る</a>
+                <h3 className="section-title">モデル</h3>
+                <p className="helper-copy">普段使う2つを登録しておくと、翻訳前にすぐ切り替えられます。</p>
+                <div className="model-slot-list">
+                  {(['quality', 'economy'] as ModelProfile[]).map((profile) => {
+                    const profileInfo = MODEL_PROFILES[profile];
+                    const modelId = getProfileModelId(settings, profile);
+                    const isEditing = editingModelProfile === profile;
+                    const matchingModels = filterModels(models, modelSearch);
+                    const canUseTypedId = isLikelyModelId(modelSearch) && modelSearch.trim() !== modelId;
+
+                    return (
+                      <div className="model-slot-card" data-selected={settings.modelProfile === profile} key={profile}>
+                        <div className="model-slot-header">
+                          <button
+                            type="button"
+                            className="model-slot-choice"
+                            aria-pressed={settings.modelProfile === profile}
+                            onClick={() => updateSettings({ modelProfile: profile })}
+                          >
+                            <span className="model-slot-radio" aria-hidden="true" />
+                            <span className="model-slot-copy">
+                              <span className="model-slot-label">{profileInfo.label}</span>
+                              <span className="model-slot-description">{profileInfo.description}</span>
+                            </span>
+                            {settings.modelProfile === profile && <span className="model-slot-badge">使用中</span>}
+                          </button>
+                          <button
+                            type="button"
+                            className="model-slot-edit"
+                            aria-expanded={isEditing}
+                            aria-controls={`model-editor-${profile}`}
+                            onClick={() => toggleModelEditor(profile)}
+                          >
+                            {isEditing ? '閉じる' : '変更'}
+                          </button>
+                        </div>
+                        <div className="model-slot-current" title={modelId}>
+                          <span>{formatModelName(modelId, models)}</span>
+                          <code>{modelId}</code>
+                        </div>
+
+                        {isEditing && (
+                          <div className="model-editor" id={`model-editor-${profile}`}>
+                            <label className="model-editor-label" htmlFor={`model-search-${profile}`}>
+                              OpenRouter のモデル名またはID
+                            </label>
+                            <input
+                              id={`model-search-${profile}`}
+                              ref={modelSearchInputRef}
+                              type="text"
+                              className="custom-model-input"
+                              value={modelSearch}
+                              onChange={(event) => setModelSearch(event.target.value)}
+                              placeholder="例: openai/gpt-5.6-terra"
+                              autoComplete="off"
+                            />
+                            {canUseTypedId && (
+                              <button
+                                type="button"
+                                className="use-model-id-button"
+                                onClick={() => updateProfileModel(profile, modelSearch)}
+                              >
+                                <span>入力したIDを設定</span>
+                                <code>{modelSearch.trim()}</code>
+                              </button>
+                            )}
+                            {modelSearch.trim() ? (
+                              <div className="model-search-results">
+                                {matchingModels.slice(0, 8).map((model) => (
+                                  <button
+                                    key={model.id}
+                                    type="button"
+                                    className="model-search-item"
+                                    data-selected={modelId === model.id}
+                                    onClick={() => updateProfileModel(profile, model.id)}
+                                  >
+                                    <span className="model-search-name">{model.name}</span>
+                                    <span className="model-search-id">{model.id}</span>
+                                  </button>
+                                ))}
+                                {matchingModels.length === 0 && (
+                                  <p className="model-search-empty">
+                                    一覧にありません。完全なモデルIDなら上のボタンから設定できます。
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <p className="model-search-hint">毎回最新のOpenRouterモデル一覧から検索します。</p>
+                            )}
+                          </div>
+                        )}
+
+                        {!VERIFIED_MODELS.has(modelId) && !isEditing && (
+                          <p className="model-slot-warning">未検証モデルです。翻訳結果を確認してください。</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="settings-section">
@@ -642,64 +751,6 @@ export function PopupApp() {
               </div>
 
               <div className="settings-section">
-                <h3 className="section-title">モデル</h3>
-                <div className="segment-control" style={{ '--cols': 3 } as React.CSSProperties}>
-                  {(Object.keys(MODEL_PRESETS) as BuiltinModelPreset[]).map((preset) => (
-                    <button key={preset} type="button" className="segment-button" data-selected={settings.modelPreset === preset} onClick={() => updateSettings({ modelPreset: preset, customModelId: '' })}>
-                      {MODEL_PRESETS[preset].label}
-                    </button>
-                  ))}
-                </div>
-                <button type="button" className={`button ${settings.modelPreset === 'custom' ? 'button-primary' : 'button-secondary'}`} onClick={() => updateSettings({ modelPreset: 'custom' })} style={{ fontSize: '12px', padding: '8px 12px' }}>
-                  {settings.modelPreset === 'custom' ? `カスタム: ${settings.customModelId || '未選択'}` : 'カスタムモデルを使う'}
-                </button>
-                {settings.modelPreset === 'custom' && (
-                  <div className="custom-model-input-group">
-                    <input
-                      type="text"
-                      className="custom-model-input"
-                      value={customModelSearch ?? settings.customModelId}
-                      onChange={(e) => setCustomModelSearch(e.target.value)}
-                      onFocus={() => { if (customModelSearch === null) setCustomModelSearch(settings.customModelId); }}
-                      onBlur={() => { setTimeout(() => setCustomModelSearch(null), 200); }}
-                      placeholder="モデルを検索 (例: deepseek, gemma, qwen...)"
-                    />
-                    {customModelSearch !== null && (
-                      <div className="model-search-results">
-                        {models
-                          .filter((m) => {
-                            const q = customModelSearch.toLowerCase();
-                            return !q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
-                          })
-                          .slice(0, 8)
-                          .map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              className="model-search-item"
-                              data-selected={settings.customModelId === m.id}
-                              onMouseDown={(e) => { e.preventDefault(); updateSettings({ customModelId: m.id, modelPreset: 'custom' }); setCustomModelSearch(null); }}
-                            >
-                              <span className="model-search-name">{m.name}</span>
-                              <span className="model-search-id">{m.id}</span>
-                            </button>
-                          ))}
-                        {models.filter((m) => {
-                          const q = customModelSearch.toLowerCase();
-                          return !q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
-                        }).length === 0 && (
-                          <p className="model-search-empty">一致するモデルがありません</p>
-                        )}
-                      </div>
-                    )}
-                    {settings.customModelId && !VERIFIED_MODELS.has(settings.customModelId) && customModelSearch === null && (
-                      <p className="soft-note" style={{ color: 'var(--accent-text)' }}>⚠️ 未検証モデルです。翻訳品質に問題が出る場合があります。</p>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="settings-section">
                 <h3 className="section-title">翻訳スタイル</h3>
                 <label className="field">
                   <select aria-label="翻訳スタイル" value={settings.style} onChange={(e) => updateSettings({ style: e.target.value as TranslationStyle })}>
@@ -716,6 +767,20 @@ export function PopupApp() {
                   <span className="toggle-track" />
                   <span>ホバーで原文を表示</span>
                 </label>
+              </div>
+
+              <div className="settings-section">
+                <h3 className="section-title">OpenRouter 接続</h3>
+                <label className="field">
+                  <span>API Key</span>
+                  <input type="password" value={settings.apiKey} onChange={(e) => updateSettings({ apiKey: e.target.value })} placeholder="sk-or-v1-..." />
+                </label>
+                <button type="button" className="button button-secondary" onClick={() => void handleValidateApiKey()} disabled={!settings.apiKey.trim() || apiKeyValidation === 'checking'}>
+                  {apiKeyValidation === 'checking' ? '確認中...' : '接続を確認'}
+                </button>
+                {apiKeyValidation === 'invalid' && apiKeyError && <p className="soft-note soft-note-error">{apiKeyError}</p>}
+                {apiKeyValidation === 'valid' && <p className="soft-note" style={{ color: 'var(--green-text)' }}>接続 OK</p>}
+                <a className="button button-secondary button-link-card" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">OpenRouter で API Key を作る</a>
               </div>
 
               {blockedSites.length > 0 && (
@@ -743,6 +808,33 @@ export function PopupApp() {
 
 function resolveScope(settings: ExtensionSettings): 'main' | 'page' {
   return settings.translateFullPage ? 'page' : 'main';
+}
+
+function getProfileModelId(settings: ExtensionSettings, profile: ModelProfile): string {
+  return profile === 'quality' ? settings.qualityModelId : settings.economyModelId;
+}
+
+function formatModelName(modelId: string, models: ProviderModelInfo[]): string {
+  const providerName = models.find((model) => model.id === modelId)?.name;
+  if (providerName) return providerName.replace(/^[^:]+:\s*/, '');
+
+  const modelName = modelId.split('/').pop() || modelId;
+  return modelName
+    .split('-')
+    .map((part) => part ? part[0].toUpperCase() + part.slice(1) : part)
+    .join(' ');
+}
+
+function filterModels(models: ProviderModelInfo[], query: string): ProviderModelInfo[] {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (!normalizedQuery) return [];
+  return models.filter((model) =>
+    model.id.toLowerCase().includes(normalizedQuery)
+    || model.name.toLowerCase().includes(normalizedQuery));
+}
+
+function isLikelyModelId(value: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:/-]*$/i.test(value.trim());
 }
 
 function translateStatus(status: string): string {

@@ -5,8 +5,7 @@ export type TranslationScope = 'page' | 'main' | 'selection';
 export type DefaultTranslationScope = Exclude<TranslationScope, 'selection'>;
 
 export type TranslationStyle = 'auto' | 'readable' | 'precise' | 'source-like';
-export type BuiltinModelPreset = 'lite' | 'standard' | 'premium';
-export type ModelPreset = BuiltinModelPreset | 'custom';
+export type ModelProfile = 'quality' | 'economy';
 export type TranslationContentMode = 'html' | 'text';
 export type TranslationRegister = 'dearu' | 'desumasu';
 export type TranslationFragmentRole = 'prose' | 'heading' | 'label' | 'list-item' | 'caption';
@@ -34,13 +33,14 @@ export interface ExtensionSettings {
   provider: ProviderId;
   apiKey: string;
   model: string;
-  modelPreset: ModelPreset;
+  modelProfile: ModelProfile;
+  qualityModelId: string;
+  economyModelId: string;
   targetLanguage: string;
   style: TranslationStyle;
   translateFullPage: boolean;
   cacheEnabled: boolean;
   showOriginalOnHover: boolean;
-  customModelId: string;
 }
 
 export interface ProviderModelInfo {

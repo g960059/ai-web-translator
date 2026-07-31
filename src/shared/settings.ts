@@ -1,40 +1,30 @@
-import type { BuiltinModelPreset, ExtensionSettings, ModelPreset } from './types';
+import type { ExtensionSettings, ModelProfile } from './types';
 
 export const SETTINGS_STORAGE_KEY = 'settings_v2';
-export const DEFAULT_MODEL_ID = 'openai/gpt-5.6-luna';
+export const DEFAULT_QUALITY_MODEL_ID = 'openai/gpt-5.6-terra';
+export const DEFAULT_ECONOMY_MODEL_ID = 'openai/gpt-5.6-luna';
+export const DEFAULT_MODEL_ID = DEFAULT_ECONOMY_MODEL_ID;
 
-export const MODEL_PRESETS: Record<
-  BuiltinModelPreset,
-  { modelId: string; label: string; description: string; badge?: string }
+export const MODEL_PROFILES: Record<
+  ModelProfile,
+  { label: string; description: string; defaultModelId: string }
 > = {
-  lite: {
-    modelId: 'google/gemma-4-31b-it',
-    label: '💰 お手軽',
-    description: '低コスト — 軽い読み物に',
+  quality: {
+    label: '高品質',
+    description: '精度を優先',
+    defaultModelId: DEFAULT_QUALITY_MODEL_ID,
   },
-  standard: {
-    modelId: DEFAULT_MODEL_ID,
-    label: '⚡ 標準',
-    description: '読みやすさと正確さを両立',
-    badge: 'おすすめ',
-  },
-  premium: {
-    modelId: 'google/gemini-3-flash-preview',
-    label: '✦ プレミアム',
-    description: '技術文書や数式を正確に翻訳',
+  economy: {
+    label: '低価格',
+    description: '料金を抑える',
+    defaultModelId: DEFAULT_ECONOMY_MODEL_ID,
   },
 };
 
-const VALID_PRESETS = new Set<ModelPreset>(['lite', 'standard', 'premium', 'custom']);
-const BUILTIN_PRESETS = new Set<BuiltinModelPreset>(['lite', 'standard', 'premium']);
-
-// Migration from old preset names
-const PRESET_MIGRATION: Record<string, ModelPreset> = {
-  fast: 'standard',
-  accurate: 'premium',
-};
+const VALID_MODEL_PROFILES = new Set<ModelProfile>(['quality', 'economy']);
 
 export const VERIFIED_MODELS = new Set([
+  DEFAULT_QUALITY_MODEL_ID,
   DEFAULT_MODEL_ID,
   'google/gemini-3.1-flash-lite-preview',
   'google/gemini-3-flash-preview',
@@ -45,14 +35,15 @@ export const VERIFIED_MODELS = new Set([
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   provider: 'openrouter',
   apiKey: '',
-  model: MODEL_PRESETS.standard.modelId,
-  modelPreset: 'standard',
+  model: DEFAULT_ECONOMY_MODEL_ID,
+  modelProfile: 'economy',
+  qualityModelId: DEFAULT_QUALITY_MODEL_ID,
+  economyModelId: DEFAULT_ECONOMY_MODEL_ID,
   targetLanguage: resolveDefaultTargetLanguage(),
   style: 'auto',
   translateFullPage: true,
   cacheEnabled: true,
   showOriginalOnHover: true,
-  customModelId: '',
 };
 
 const VALID_STYLES = new Set<ExtensionSettings['style']>([
@@ -75,30 +66,25 @@ function resolveDefaultTargetLanguage(): string {
 }
 
 export function normalizeSettings(
-  settings: Partial<ExtensionSettings> | ExtensionSettings | undefined,
+  settings: StoredSettings | ExtensionSettings | undefined,
 ): ExtensionSettings {
   const provider = settings?.provider === 'openrouter' ? 'openrouter' : DEFAULT_SETTINGS.provider;
   const apiKey = typeof settings?.apiKey === 'string' ? settings.apiKey.trim() : DEFAULT_SETTINGS.apiKey;
 
-  // Migrate old preset names
-  let rawPreset = settings?.modelPreset ?? '';
-  if (PRESET_MIGRATION[rawPreset]) {
-    rawPreset = PRESET_MIGRATION[rawPreset];
-  }
-  const modelPreset: ModelPreset =
-    rawPreset && VALID_PRESETS.has(rawPreset as ModelPreset)
-      ? (rawPreset as ModelPreset)
-      : DEFAULT_SETTINGS.modelPreset;
-
-  const customModelId =
-    typeof settings?.customModelId === 'string' ? settings.customModelId.trim() : '';
-
-  // Resolve model ID from preset or custom
-  const model = modelPreset === 'custom'
-    ? (customModelId || MODEL_PRESETS.standard.modelId)
-    : (BUILTIN_PRESETS.has(modelPreset as BuiltinModelPreset)
-        ? MODEL_PRESETS[modelPreset as BuiltinModelPreset].modelId
-        : MODEL_PRESETS.standard.modelId);
+  const migratedModelSettings = migrateLegacyModelSettings(settings);
+  const modelProfile =
+    settings?.modelProfile && VALID_MODEL_PROFILES.has(settings.modelProfile)
+      ? settings.modelProfile
+      : migratedModelSettings.modelProfile;
+  const qualityModelId = normalizeModelId(
+    settings?.qualityModelId,
+    migratedModelSettings.qualityModelId,
+  );
+  const economyModelId = normalizeModelId(
+    settings?.economyModelId,
+    migratedModelSettings.economyModelId,
+  );
+  const model = modelProfile === 'quality' ? qualityModelId : economyModelId;
 
   const targetLanguage =
     typeof settings?.targetLanguage === 'string' && settings.targetLanguage.trim().length > 0
@@ -111,7 +97,9 @@ export function normalizeSettings(
     provider,
     apiKey,
     model,
-    modelPreset,
+    modelProfile,
+    qualityModelId,
+    economyModelId,
     targetLanguage,
     style,
     translateFullPage:
@@ -126,7 +114,55 @@ export function normalizeSettings(
       typeof settings?.showOriginalOnHover === 'boolean'
         ? settings.showOriginalOnHover
         : DEFAULT_SETTINGS.showOriginalOnHover,
-    customModelId,
+  };
+}
+
+type StoredSettings = Partial<ExtensionSettings> & {
+  modelPreset?: string;
+  customModelId?: string;
+};
+
+function normalizeModelId(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+}
+
+function migrateLegacyModelSettings(settings: StoredSettings | undefined): Pick<
+  ExtensionSettings,
+  'modelProfile' | 'qualityModelId' | 'economyModelId'
+> {
+  const legacyPreset = settings?.modelPreset;
+  const legacyFallback = legacyPreset === 'premium'
+    || legacyPreset === 'accurate'
+    || legacyPreset === 'custom'
+    ? DEFAULT_QUALITY_MODEL_ID
+    : DEFAULT_ECONOMY_MODEL_ID;
+  const legacyModel = normalizeModelId(
+    legacyPreset === 'custom' ? settings?.customModelId : settings?.model,
+    legacyFallback,
+  );
+
+  if (legacyPreset === 'premium' || legacyPreset === 'accurate' || legacyPreset === 'custom') {
+    return {
+      modelProfile: 'quality',
+      qualityModelId: legacyModel,
+      economyModelId: DEFAULT_ECONOMY_MODEL_ID,
+    };
+  }
+
+  if (legacyPreset === 'lite') {
+    return {
+      modelProfile: 'economy',
+      qualityModelId: DEFAULT_QUALITY_MODEL_ID,
+      economyModelId: legacyModel,
+    };
+  }
+
+  return {
+    modelProfile: 'economy',
+    qualityModelId: DEFAULT_QUALITY_MODEL_ID,
+    economyModelId: legacyPreset === 'standard' || legacyPreset === 'fast'
+      ? legacyModel
+      : DEFAULT_ECONOMY_MODEL_ID,
   };
 }
 
@@ -136,11 +172,8 @@ export async function loadSettings(): Promise<ExtensionSettings> {
   }
 
   const result = await chrome.storage.local.get(SETTINGS_STORAGE_KEY);
-  const stored = result[SETTINGS_STORAGE_KEY] as Partial<ExtensionSettings> | undefined;
-  return normalizeSettings({
-    ...DEFAULT_SETTINGS,
-    ...stored,
-  });
+  const stored = result[SETTINGS_STORAGE_KEY] as StoredSettings | undefined;
+  return normalizeSettings(stored ?? DEFAULT_SETTINGS);
 }
 
 export async function saveSettings(settings: ExtensionSettings): Promise<void> {
