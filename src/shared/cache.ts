@@ -34,6 +34,7 @@ export interface TranslationCacheLookup {
   contentMode: TranslationContentMode;
   promptVersion: string;
   normalizedSource: string;
+  protectedSourceSignature?: string;
 }
 
 export function serializeTranslationCacheLookup(lookup: TranslationCacheLookup): string {
