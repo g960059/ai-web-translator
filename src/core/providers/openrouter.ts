@@ -17,17 +17,25 @@ interface OpenRouterModelsResponse {
 }
 
 export const OPENROUTER_REQUEST_TIMEOUT_MS = 30_000;
+export const OPENROUTER_LUNA_REQUEST_TIMEOUT_MS = 90_000;
 export const OPENROUTER_WARMUP_TIMEOUT_MS = 8_000;
 const OPENROUTER_MAX_OUTPUT_TOKENS_MIN = 800;
 const OPENROUTER_MAX_OUTPUT_TOKENS_MAX = 16000;
 const OPENROUTER_MAX_OUTPUT_TOKENS_HEADROOM = 1.65;
+const OPENAI_LUNA_MODEL_ID = 'openai/gpt-5.6-luna';
+
+function isOpenAiLuna(model: string): boolean {
+  return model.trim().toLowerCase() === OPENAI_LUNA_MODEL_ID;
+}
 
 function buildSystemPrompt(request: TranslationBatchRequest): string {
   const sourceLanguage =
     request.sourceLanguage && request.sourceLanguage !== 'auto'
       ? request.sourceLanguage
       : 'the detected source language';
-  const hasHints = Boolean(request.sectionContext || request.glossary?.length);
+  const hasHints = Boolean(
+    request.sectionContext || request.glossary?.length || request.terminology?.length,
+  );
   const hasFragmentRoles = Boolean(
     request.fragmentRoles?.length && request.fragmentRoles.length === request.fragments.length,
   );
@@ -39,7 +47,7 @@ function buildSystemPrompt(request: TranslationBatchRequest): string {
   );
   const usesFragmentObjects = hasFragmentIds || hasFragmentRoles || hasPrecedingContexts;
   const hintShape = hasHints
-    ? 'Input is JSON object {"s","g","f"}.'
+    ? 'Input is JSON object {"s","g","k","f"}; omitted hint fields are absent.'
     : usesFragmentObjects
       ? 'Input is JSON array of fragment objects.'
       : 'Input is JSON array.';
@@ -47,7 +55,10 @@ function buildSystemPrompt(request: TranslationBatchRequest): string {
     ? [
         request.sectionContext ? 'Use s as context for the section topic.' : null,
         request.glossary?.length
-          ? 'Follow g (glossary) entries for consistent terminology unless the context clearly demands otherwise.'
+          ? 'Follow every g (glossary) source -> target entry exactly and consistently.'
+          : null,
+        request.terminology?.length
+          ? 'Each k entry has s=source term and a=action. For a=translate, translate every occurrence consistently and do not leave the source spelling behind. For a=preserve, copy the term unchanged.'
           : null,
       ]
         .filter(Boolean)
@@ -128,7 +139,11 @@ function buildStyleInstruction(request: TranslationBatchRequest): string {
     }
   })();
 
-  return [styleInstruction, registerInstruction].filter(Boolean).join(' ');
+  const languageInstruction = request.targetLanguage.toLowerCase().startsWith('ja')
+    ? 'Write idiomatic Japanese with clear sentence connections. Keep organization, product, model, agent, and personal names in their established form.'
+    : 'Use established terminology consistently and keep proper names and identifiers in their established form.';
+
+  return [styleInstruction, registerInstruction, languageInstruction].filter(Boolean).join(' ');
 }
 
 function parseTranslations(content: string, request: TranslationBatchRequest): string[] {
@@ -423,13 +438,17 @@ function buildUserPayload(request: TranslationBatchRequest): string {
       })
     : request.fragments;
 
-  if (!request.sectionContext && !request.glossary?.length) {
+  if (!request.sectionContext && !request.glossary?.length && !request.terminology?.length) {
     return JSON.stringify(fragments);
   }
 
   return JSON.stringify({
     s: request.sectionContext,
     g: request.glossary,
+    k: request.terminology?.map((term) => ({
+      s: term.source,
+      a: term.action,
+    })),
     f: fragments,
   });
 }
@@ -452,7 +471,7 @@ export async function translateWithOpenRouter(
   options.signal?.addEventListener('abort', handleExternalAbort, { once: true });
   const timeoutId = setTimeout(() => {
     abortController.abort();
-  }, OPENROUTER_REQUEST_TIMEOUT_MS);
+  }, resolveRequestTimeoutMs(normalizedRequest.model));
 
   let response: Response;
   try {
@@ -463,22 +482,7 @@ export async function translateWithOpenRouter(
         'Content-Type': 'application/json',
       },
       signal: abortController.signal,
-      body: JSON.stringify({
-        model: normalizedRequest.model,
-        max_tokens: buildMaxOutputTokens(normalizedRequest),
-        response_format: { type: 'json_object' },
-        temperature: normalizedRequest.temperature ?? 0.2,
-        messages: [
-          {
-            role: 'system',
-            content: buildSystemPrompt(normalizedRequest),
-          },
-          {
-            role: 'user',
-            content: buildUserPayload(normalizedRequest),
-          },
-        ],
-      }),
+      body: JSON.stringify(buildRequestBody(normalizedRequest)),
     });
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
@@ -497,7 +501,12 @@ export async function translateWithOpenRouter(
     const errorBody = (await response.json().catch(() => null)) as
       | { error?: { message?: string } }
       | null;
-    throw new Error(errorBody?.error?.message || 'OpenRouter request failed.');
+    const providerMessage = errorBody?.error?.message?.trim();
+    throw new Error(
+      providerMessage
+        ? `OpenRouter request failed (${response.status}): ${providerMessage}`
+        : `OpenRouter request failed (${response.status}).`,
+    );
   }
 
   const payload = (await response.json()) as {
@@ -512,6 +521,9 @@ export async function translateWithOpenRouter(
   const content = choice?.message?.content;
   const finishReason = normalizeFinishReason(choice?.finish_reason);
   if (!content) {
+    if (finishReason === 'length') {
+      throw new Error('Provider response reached output limit.');
+    }
     throw new Error('OpenRouter returned an empty response.');
   }
 
@@ -540,6 +552,83 @@ export async function translateWithOpenRouter(
         : undefined,
     finishReason,
   };
+}
+
+function buildRequestBody(request: TranslationBatchRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: request.model,
+    max_tokens: buildMaxOutputTokens(request),
+    response_format: buildResponseFormat(request),
+    messages: [
+      {
+        role: 'system',
+        content: buildSystemPrompt(request),
+      },
+      {
+        role: 'user',
+        content: buildUserPayload(request),
+      },
+    ],
+  };
+
+  if (isOpenAiLuna(request.model)) {
+    body.reasoning = {
+      effort: 'none',
+      exclude: true,
+    };
+    body.seed = 0;
+  } else {
+    body.temperature = request.temperature ?? 0.2;
+  }
+
+  return body;
+}
+
+function buildResponseFormat(request: TranslationBatchRequest): Record<string, unknown> {
+  if (!isOpenAiLuna(request.model)) {
+    return { type: 'json_object' };
+  }
+
+  const fragmentIds =
+    request.fragmentIds?.length === request.fragments.length ? request.fragmentIds : undefined;
+  const itemSchema = fragmentIds
+    ? {
+        type: 'object',
+        properties: {
+          i: { type: 'string', enum: fragmentIds },
+          t: { type: 'string' },
+        },
+        required: ['i', 't'],
+        additionalProperties: false,
+      }
+    : { type: 'string' };
+
+  return {
+    type: 'json_schema',
+    json_schema: {
+      name: 'translation_batch',
+      strict: true,
+      schema: {
+        type: 'object',
+        properties: {
+          translations: {
+            type: 'array',
+            minItems: request.fragments.length,
+            maxItems: request.fragments.length,
+            items: itemSchema,
+          },
+        },
+        required: ['translations'],
+        additionalProperties: false,
+      },
+    },
+  };
+}
+
+function resolveRequestTimeoutMs(model: string): number {
+  return isOpenAiLuna(model)
+    ? OPENROUTER_LUNA_REQUEST_TIMEOUT_MS
+    : OPENROUTER_REQUEST_TIMEOUT_MS;
 }
 
 function buildMaxOutputTokens(request: TranslationBatchRequest): number {

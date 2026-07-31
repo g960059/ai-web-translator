@@ -7,7 +7,7 @@ import { basename, join, resolve } from 'node:path';
 dotenv.config();
 
 const apiKey = process.env.E2E_OPENROUTER_API_KEY;
-const modelId = process.env.E2E_TRANSLATION_MODEL || 'google/gemini-3.1-flash-lite-preview';
+const modelId = process.env.E2E_TRANSLATION_MODEL || 'openai/gpt-5.6-luna';
 const outputSuffix = process.env.E2E_OUTPUT_SUFFIX?.trim();
 const debugRequests = process.env.E2E_DEBUG_REQUESTS === '1';
 const targetUrl = process.argv[2];
@@ -418,15 +418,47 @@ async function collectPageQuality(page) {
       }
       return 'mixed';
     };
-    const paragraphs = Array.from(root.querySelectorAll('p'))
+    const isRendered = (element) => {
+      let current = element;
+      while (current instanceof HTMLElement) {
+        const style = getComputedStyle(current);
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          Number.parseFloat(style.opacity || '1') === 0
+        ) {
+          return false;
+        }
+        if (
+          current !== element &&
+          current.clientHeight === 0 &&
+          ['hidden', 'clip'].includes(style.overflowY)
+        ) {
+          return false;
+        }
+        current = current.parentElement;
+      }
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const paragraphEntries = Array.from(root.querySelectorAll('p'))
       .filter((element) => !element.closest(excludedParagraphSelector))
-      .map((element) => normalize(element.textContent || ''))
-      .filter((text) => text.length >= 40)
-      .slice(0, 4);
+      .map((element) => ({
+        element,
+        text: normalize(element.textContent || ''),
+      }))
+      .filter((entry) => entry.text.length >= 40);
+    const paragraphs = paragraphEntries.map((entry) => entry.text);
     const paragraphClassifications = paragraphs.map((text) => ({
       text,
       languageGuess: classifyParagraph(text),
     }));
+    const renderedParagraphClassifications = paragraphEntries
+      .filter((entry) => isRendered(entry.element))
+      .map((entry) => ({
+        text: entry.text,
+        languageGuess: classifyParagraph(entry.text),
+      }));
     const englishLikeCount = paragraphClassifications.filter(
       (entry) => entry.languageGuess === 'english',
     ).length;
@@ -442,13 +474,45 @@ async function collectPageQuality(page) {
       mathElements: root.querySelectorAll('.mwe-math-element').length,
       fallbackImages: root.querySelectorAll('.mwe-math-fallback-image-inline').length,
       mediaImages: root.querySelectorAll('img.mw-file-element').length,
-      sampleParagraphs: paragraphs,
-      sampleParagraphLanguageGuesses: paragraphClassifications.map((entry) => entry.languageGuess),
-      sampleParagraphLanguageCounts: {
+      paragraphCount: paragraphs.length,
+      sampleParagraphs: paragraphs.slice(0, 4),
+      sampleParagraphLanguageGuesses: paragraphClassifications
+        .slice(0, 4)
+        .map((entry) => entry.languageGuess),
+      sampleParagraphLanguageCounts: paragraphClassifications
+        .slice(0, 4)
+        .reduce(
+          (counts, entry) => {
+            if (entry.languageGuess === 'english') counts.englishLike += 1;
+            if (entry.languageGuess === 'japanese') counts.japaneseLike += 1;
+            if (entry.languageGuess === 'mixed') counts.mixed += 1;
+            return counts;
+          },
+          { englishLike: 0, japaneseLike: 0, mixed: 0 },
+        ),
+      paragraphLanguageCounts: {
         englishLike: englishLikeCount,
         japaneseLike: japaneseLikeCount,
         mixed: mixedCount,
       },
+      renderedParagraphCount: renderedParagraphClassifications.length,
+      renderedParagraphLanguageCounts: renderedParagraphClassifications.reduce(
+        (counts, entry) => {
+          if (entry.languageGuess === 'english') counts.englishLike += 1;
+          if (entry.languageGuess === 'japanese') counts.japaneseLike += 1;
+          if (entry.languageGuess === 'mixed') counts.mixed += 1;
+          return counts;
+        },
+        { englishLike: 0, japaneseLike: 0, mixed: 0 },
+      ),
+      renderedEnglishResidualSamples: renderedParagraphClassifications
+        .filter((entry) => entry.languageGuess === 'english')
+        .slice(0, 12)
+        .map((entry) => entry.text),
+      englishResidualSamples: paragraphClassifications
+        .filter((entry) => entry.languageGuess === 'english')
+        .slice(0, 12)
+        .map((entry) => entry.text),
       englishResidualRatio:
         paragraphs.length > 0 ? Number((englishLikeCount / paragraphs.length).toFixed(3)) : null,
     };

@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { startFixtureServer, type FixtureServer } from './fixture-server';
 
 const API_KEY = process.env.E2E_OPENROUTER_API_KEY ?? '';
-const TEST_MODEL = process.env.E2E_TRANSLATION_MODEL ?? 'google/gemini-3.1-flash-lite-preview';
+const TEST_MODEL = process.env.E2E_TRANSLATION_MODEL ?? 'openai/gpt-5.6-luna';
 const SHOULD_RUN_LIVE = process.env.RUN_LIVE_E2E === '1';
 
 const liveTest = SHOULD_RUN_LIVE && API_KEY ? test : test.skip;

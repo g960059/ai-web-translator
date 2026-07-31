@@ -939,6 +939,12 @@ export function isLikelyUntranslated(
   const minLetters = options?.minLetters ?? 8;
 
   const normalized = normalizeText(translatedText);
+  if (
+    normalized.toLocaleLowerCase() === normalizeText(sourceText).toLocaleLowerCase() &&
+    looksLikePreservedProperNameOrIdentifier(sourceText)
+  ) {
+    return false;
+  }
   const letters = Array.from(normalized).filter((char) => /\p{L}/u.test(char));
   if (letters.length < minLetters) {
     return false;
@@ -1005,6 +1011,14 @@ export function hasMixedLanguageContent(
       continue;
     }
 
+    if (looksLikePreservedLatinName(run)) {
+      continue;
+    }
+
+    if (looksLikeShortQuotedExample(cleaned, run)) {
+      continue;
+    }
+
     // Check if this run exists in the source text (avoid false positives on generated text)
     const runNormalized = run.toLowerCase().replace(/\s+/g, ' ').trim();
     const matchLength = Math.min(40, runNormalized.length);
@@ -1013,10 +1027,19 @@ export function hasMixedLanguageContent(
     }
   }
 
-  // Also check for long Latin letter sequences (30+ characters)
+  // Also catch a short run of long lowercase prose/technical terms. Proper
+  // names such as "OpenAI Safety Institute" must remain in Latin script.
   for (const run of latinRuns) {
     const latinLetters = (run.match(/[a-zA-Z]/g) || []).length;
-    if (latinLetters >= 30) {
+    const lowercaseWords = run
+      .split(/\s+/)
+      .filter((word) => /^[a-z][a-z-]{2,}$/.test(word));
+    if (
+      latinLetters >= 30 &&
+      lowercaseWords.length >= 2 &&
+      !looksLikePreservedLatinName(run) &&
+      !looksLikeShortQuotedExample(cleaned, run)
+    ) {
       return true;
     }
   }
@@ -1025,9 +1048,102 @@ export function hasMixedLanguageContent(
   // e.g., "標数characteristicがゼロ" — the word "characteristic" should have been translated
   const embeddedPattern = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]([a-zA-Z]{6,})[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
   for (const match of cleaned.matchAll(embeddedPattern)) {
-    if (sourceLower.includes(match[1].toLowerCase())) {
+    if (
+      sourceLower.includes(match[1].toLowerCase()) &&
+      !looksLikeIdentifierToken(match[1]) &&
+      !/^[A-Z][a-z]{2,}$/.test(match[1])
+    ) {
       return true;
     }
+  }
+
+  return false;
+}
+
+function looksLikePreservedProperNameOrIdentifier(sourceText: string): boolean {
+  const normalized = normalizeText(sourceText)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\[\[\/?[tx]\d+\]\]/gi, ' ')
+    .replace(/[\s,;:()\[\]{}]+/g, ' ')
+    .trim();
+  const words = normalized.match(/[A-Za-z][A-Za-z0-9.'’_-]*/g) ?? [];
+  if (words.length === 0 || words.length > 5) {
+    return false;
+  }
+
+  const connectorWords = new Set(['and', 'of', 'the', 'for']);
+  const nameLikeCount = words.filter(
+    (word) => looksLikeIdentifierToken(word) || /^[A-Z][a-z]+$/.test(word),
+  ).length;
+  const identifierCount = words.filter(looksLikeIdentifierToken).length;
+  const allNameLike = words.every(
+    (word) => connectorWords.has(word.toLowerCase()) ||
+      looksLikeIdentifierToken(word) ||
+      /^[A-Z][a-z]+$/.test(word),
+  );
+  const hasSentencePunctuation = /[.!?]\s*$/.test(normalized);
+  return (
+    allNameLike &&
+    nameLikeCount >= 1 &&
+    (identifierCount >= 1 || words.length <= 2) &&
+    !hasSentencePunctuation
+  );
+}
+
+function looksLikePreservedLatinName(run: string): boolean {
+  const words = run.match(/[A-Za-z][A-Za-z0-9.'’_-]*/g) ?? [];
+  if (words.length === 0 || words.length > 8) {
+    return false;
+  }
+
+  const connectors = new Set(['and', 'of', 'the', 'for']);
+  const nameLikeCount = words.filter(
+    (word) => looksLikeIdentifierToken(word) || /^[A-Z][a-z]+$/.test(word),
+  ).length;
+  return (
+    nameLikeCount >= Math.max(1, words.length - 2) &&
+    words.every(
+      (word) => connectors.has(word.toLowerCase()) ||
+        looksLikeIdentifierToken(word) ||
+        /^[A-Z][a-z]+$/.test(word),
+    )
+  );
+}
+
+function looksLikeIdentifierToken(word: string): boolean {
+  return (
+    /^[A-Z]{2,}[A-Z0-9.-]*$/.test(word) ||
+    /[a-z][A-Z]|[A-Z].*[A-Z]|\d|[_-]/.test(word)
+  );
+}
+
+function looksLikeShortQuotedExample(text: string, run: string): boolean {
+  const words = run.match(/[A-Za-z][A-Za-z'-]*/g) ?? [];
+  const latinLetters = (run.match(/[A-Za-z]/g) ?? []).length;
+  if (words.length === 0 || words.length > 6 || latinLetters > 80) {
+    return false;
+  }
+
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const index = text.indexOf(run, searchFrom);
+    if (index < 0) {
+      return false;
+    }
+
+    const before = text.slice(0, index).trimEnd().at(-1);
+    const after = text.slice(index + run.length).trimStart().at(0);
+    if (
+      (before === '“' && after === '”') ||
+      (before === '‘' && after === '’') ||
+      (before === '「' && after === '」') ||
+      (before === '『' && after === '』') ||
+      (before === '"' && after === '"') ||
+      (before === "'" && after === "'")
+    ) {
+      return true;
+    }
+    searchFrom = index + run.length;
   }
 
   return false;

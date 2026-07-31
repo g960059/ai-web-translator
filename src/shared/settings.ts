@@ -1,6 +1,7 @@
 import type { BuiltinModelPreset, ExtensionSettings, ModelPreset } from './types';
 
 export const SETTINGS_STORAGE_KEY = 'settings_v2';
+export const DEFAULT_MODEL_ID = 'openai/gpt-5.6-luna';
 
 export const MODEL_PRESETS: Record<
   BuiltinModelPreset,
@@ -12,9 +13,9 @@ export const MODEL_PRESETS: Record<
     description: '低コスト — 軽い読み物に',
   },
   standard: {
-    modelId: 'google/gemini-3.1-flash-lite-preview',
+    modelId: DEFAULT_MODEL_ID,
     label: '⚡ 標準',
-    description: '品質と速度のベストバランス',
+    description: '読みやすさと正確さを両立',
     badge: 'おすすめ',
   },
   premium: {
@@ -34,6 +35,7 @@ const PRESET_MIGRATION: Record<string, ModelPreset> = {
 };
 
 export const VERIFIED_MODELS = new Set([
+  DEFAULT_MODEL_ID,
   'google/gemini-3.1-flash-lite-preview',
   'google/gemini-3-flash-preview',
   'google/gemma-4-31b-it',

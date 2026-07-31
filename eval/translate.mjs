@@ -9,7 +9,7 @@ import { fileURLToPath } from 'url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const API_KEY = process.env.OPENROUTER_API_KEY || process.env.E2E_OPENROUTER_API_KEY;
-const MODEL = process.env.TRANSLATION_MODEL || 'google/gemini-2.5-flash';
+const MODEL = process.env.TRANSLATION_MODEL || 'openai/gpt-5.6-luna';
 
 if (!API_KEY) {
   console.error('Set OPENROUTER_API_KEY or E2E_OPENROUTER_API_KEY');

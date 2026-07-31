@@ -210,6 +210,10 @@ export interface TranslationBatchRequest {
     source: string;
     target: string;
   }>;
+  terminology?: Array<{
+    source: string;
+    action: 'translate' | 'preserve';
+  }>;
   hasProtectedMarkers?: boolean;
   maxOutputTokens?: number;
   temperature?: number;

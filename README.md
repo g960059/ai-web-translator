@@ -41,7 +41,7 @@ Notes:
 ## Runtime Defaults
 
 - Provider: OpenRouter
-- Default model: `google/gemini-3.1-flash-lite-preview`
+- Default model: `openai/gpt-5.6-luna`
 - Default target language: Chrome UI language, with `ja` as fallback
 - Default reading mode: body-first (`translateFullPage = false`)
 - Default style: `auto`

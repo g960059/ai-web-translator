@@ -184,6 +184,7 @@ interface TranslationRuntimeState {
   calibration: EstimateCalibrationSnapshot;
   glossary: Map<string, string>;
   glossaryCandidates: Map<string, { source: string; count: number }>;
+  terminology: string[];
   pageRegister: TranslationRegister;
   batchScale: Record<TranslationContentMode, number>;
   successStreak: Record<TranslationContentMode, number>;
@@ -357,9 +358,51 @@ function areSimilarSentences(a: string, b: string): boolean {
 }
 
 function looksUntranslatedShortText(translatedText: string, sourceText: string): boolean {
-  const stripNoise = (text: string) =>
-    text.replace(/<[^>]+>/g, '').replace(/\[edit\]/gi, '').replace(/\s+/g, ' ').trim().toLowerCase();
-  return stripNoise(translatedText) === stripNoise(sourceText);
+  return normalizeQualityComparisonText(translatedText) === normalizeQualityComparisonText(sourceText);
+}
+
+function shouldRetryUntranslatedResult(translatedText: string, sourceText: string): boolean {
+  const translated = normalizeQualityComparisonText(translatedText);
+  const source = normalizeQualityComparisonText(sourceText);
+  if (!translated || !source) {
+    return false;
+  }
+
+  // Catch both unchanged source and source-language paraphrases. A verbatim
+  // source substring with extra annotation remains tolerated for backwards
+  // compatibility with provider wrappers and existing cached content.
+  if (translated === source) {
+    return true;
+  }
+  if (translated.includes(source)) {
+    return false;
+  }
+
+  const hasNonLatinTargetScript = Array.from(translated).some(
+    (char) => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char),
+  );
+  if (hasNonLatinTargetScript) {
+    return false;
+  }
+
+  const sourceWords = new Set(source.match(/[a-z]{4,}/g) ?? []);
+  const translatedWords = new Set(translated.match(/[a-z]{4,}/g) ?? []);
+  if (sourceWords.size < 4 || translatedWords.size < 4) {
+    return false;
+  }
+
+  const sharedWords = Array.from(sourceWords).filter((word) => translatedWords.has(word)).length;
+  const retainedSourceRatio = sharedWords / sourceWords.size;
+  return sharedWords >= 3 && retainedSourceRatio >= 0.45 && retainedSourceRatio < 0.98;
+}
+
+function normalizeQualityComparisonText(text: string): string {
+  return text
+    .replace(/<[^>]+>/g, '')
+    .replace(/\[edit\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase();
 }
 
 const LAZY_PREFETCH_MIN_TOKENS = 5200;
@@ -368,6 +411,8 @@ const LAZY_PREFETCH_VIEWPORT_MULTIPLIER = 4;
 const BATCH_SCALE_MIN = 0.75;
 const BATCH_SCALE_BACKOFF = 0.75;
 const MAX_GLOSSARY_HINTS = 4;
+const MAX_PAGE_TERMINOLOGY = 16;
+const MAX_TERMINOLOGY_HINTS = 10;
 const MIN_RUNTIME_CONCURRENCY = 2;
 const DEFAULT_RUNTIME_CONCURRENCY = 5;
 const MAX_RUNTIME_CONCURRENCY = 6;
@@ -1960,6 +2005,14 @@ export class TranslationController {
                 );
               if (detectedUntranslated) {
                 this.recordQualitySignal('untranslatedResponses');
+                if (shouldRetryUntranslatedResult(restored, originalText)) {
+                  this.markItemsMixedLanguage(
+                    batch.filter((candidate) => candidate.group.groupKey === item.group.groupKey),
+                    '翻訳されていない文が残っています。再試行します。',
+                  );
+                  processedJobs += 1;
+                  return; // Skip apply and cache — will be retried
+                }
               }
 
               // Mixed-language quality gate: detect partially translated content
@@ -2194,6 +2247,40 @@ export class TranslationController {
         }
 
         const restored = joinTranslatedGroupOutput(group, fragments);
+        const originalText = group.records[0]?.originalText ?? '';
+        const isHeadingOrLabel = items.some(
+          (item) => item.fragmentRole === 'heading' || item.fragmentRole === 'label',
+        );
+        const stillUntranslated = isLikelyUntranslated(
+          restored,
+          originalText,
+          options.settings.targetLanguage,
+          isHeadingOrLabel ? { minLetters: 4 } : undefined,
+        );
+        const stillMixed = !stillUntranslated && hasMixedLanguageContent(
+          restored,
+          originalText,
+          options.settings.targetLanguage,
+        );
+        if (stillUntranslated || stillMixed) {
+          if (stillUntranslated) {
+            this.applyOriginalGroupContent(group);
+          } else {
+            // Keep the best target-language result visible. Reverting a partly
+            // translated response to a fully source-language block makes the
+            // page less useful and increases the amount of untranslated text.
+            this.applyGroupTranslation(group, restored, false, {
+              clearWarnings: false,
+            });
+          }
+          this.markItemsMixedLanguage(
+            items,
+            stillUntranslated
+              ? '翻訳されていない文が残っています。'
+              : '翻訳結果に未翻訳の文が残っています。',
+          );
+          continue;
+        }
         this.applyGroupTranslation(group, restored, false, { clearWarnings: true });
       }
 
@@ -2206,6 +2293,10 @@ export class TranslationController {
   ): TranslationRuntimeState {
     return {
       ...runtimeState,
+      // A recurring-term hint can occasionally be interpreted as text that
+      // must stay unchanged. Repair passes prioritize a complete translation
+      // and retain only learned source -> target glossary pairs.
+      terminology: [],
       batchScale: {
         text: Math.min(runtimeState.batchScale.text, 0.75),
         html: Math.min(runtimeState.batchScale.html, 0.75),
@@ -2263,6 +2354,7 @@ export class TranslationController {
       precedingContexts,
       sectionContext: resolveBatchSectionContext(items),
       glossary: buildGlossaryHints(runtimeState, items),
+      terminology: buildTerminologyHints(runtimeState, items),
       hasProtectedMarkers,
       maxOutputTokens: overrides?.maxOutputTokens,
     };
@@ -4163,6 +4255,7 @@ export class TranslationController {
       calibration,
       glossary: new Map(),
       glossaryCandidates,
+      terminology: collectPageTerminology(groups),
       pageRegister: resolvePageRegister(style),
       batchScale: {
         text: 1,
@@ -4839,6 +4932,246 @@ function buildGlossaryHints(
     .map(([source, target]) => ({ source, target }));
 
   return hints.length > 0 ? hints : undefined;
+}
+
+function buildTerminologyHints(
+  runtimeState: TranslationRuntimeState,
+  items: TranslationBatchItem[],
+): Array<{ source: string; action: 'translate' | 'preserve' }> | undefined {
+  if (runtimeState.terminology.length === 0) {
+    return undefined;
+  }
+
+  const batchSource = items
+    .map((item) => `${item.sourceHintText} ${item.group.records[0]?.originalText ?? ''}`)
+    .join('\n');
+  const relevant = runtimeState.terminology.filter((term) =>
+    containsWholeTerm(batchSource, term),
+  );
+  const pageAnchors = runtimeState.terminology.slice(0, 4);
+  const hints = Array.from(new Set([...relevant, ...pageAnchors])).slice(0, MAX_TERMINOLOGY_HINTS);
+  return hints.length > 0
+    ? hints.map((source) => ({
+        source,
+        action: shouldPreserveTerminology(source) ? 'preserve' as const : 'translate' as const,
+      }))
+    : undefined;
+}
+
+function shouldPreserveTerminology(source: string): boolean {
+  const words = source.match(/[A-Za-z][A-Za-z0-9.'’_-]*/g) ?? [];
+  if (words.length === 0) {
+    return false;
+  }
+
+  if (
+    words.some(
+      (word) => /[a-z][A-Z]|\d|[_.-]/.test(word) || /^[A-Z]{2,}$/.test(word),
+    )
+  ) {
+    return true;
+  }
+
+  const connectors = new Set(['and', 'of', 'the', 'for']);
+  return words.length >= 2 && words.length <= 5 && words.every(
+    (word) => connectors.has(word.toLocaleLowerCase()) || /^[A-Z][a-z]+$/.test(word),
+  );
+}
+
+const TERMINOLOGY_STOP_WORDS = new Set([
+  'about',
+  'after',
+  'again',
+  'also',
+  'among',
+  'and',
+  'are',
+  'because',
+  'been',
+  'before',
+  'being',
+  'between',
+  'both',
+  'but',
+  'can',
+  'could',
+  'does',
+  'each',
+  'for',
+  'from',
+  'had',
+  'has',
+  'have',
+  'how',
+  'into',
+  'its',
+  'may',
+  'more',
+  'most',
+  'not',
+  'of',
+  'only',
+  'other',
+  'our',
+  'over',
+  'should',
+  'some',
+  'still',
+  'such',
+  'than',
+  'that',
+  'the',
+  'their',
+  'then',
+  'there',
+  'these',
+  'they',
+  'this',
+  'those',
+  'through',
+  'under',
+  'use',
+  'using',
+  'was',
+  'were',
+  'what',
+  'when',
+  'where',
+  'which',
+  'while',
+  'who',
+  'will',
+  'with',
+  'would',
+  'you',
+]);
+
+function collectPageTerminology(groups: TranslationGroup[]): string[] {
+  const candidates = new Map<
+    string,
+    { source: string; documentCount: number; wordCount: number }
+  >();
+
+  groups.forEach((group) => {
+    group.records.forEach((record) => {
+      const words = tokenizeTerminologySource(record.originalText);
+      const seen = new Set<string>();
+
+      for (let size = 1; size <= 3; size += 1) {
+        for (let start = 0; start + size <= words.length; start += 1) {
+          const phraseWords = words.slice(start, start + size);
+          if (!isTerminologyCandidate(phraseWords)) {
+            continue;
+          }
+
+          const source = phraseWords.join(' ');
+          const key = source.toLocaleLowerCase();
+          if (seen.has(key)) {
+            continue;
+          }
+          seen.add(key);
+
+          const existing = candidates.get(key);
+          if (existing) {
+            existing.documentCount += 1;
+          } else {
+            candidates.set(key, {
+              source,
+              documentCount: 1,
+              wordCount: phraseWords.length,
+            });
+          }
+        }
+      }
+    });
+  });
+
+  const ranked = Array.from(candidates.values())
+    .filter((candidate) => candidate.documentCount >= 3)
+    .sort((left, right) => {
+      const leftScore = terminologyCandidateScore(left);
+      const rightScore = terminologyCandidateScore(right);
+      return rightScore - leftScore || right.source.length - left.source.length;
+    });
+
+  const selected: string[] = [];
+  for (const candidate of ranked) {
+    const normalized = candidate.source.toLocaleLowerCase();
+    const overlapsSelected = selected.some((term) => {
+      const selectedNormalized = term.toLocaleLowerCase();
+      return containsWholeTerm(selectedNormalized, normalized) ||
+        containsWholeTerm(normalized, selectedNormalized);
+    });
+    if (overlapsSelected) {
+      continue;
+    }
+
+    selected.push(candidate.source);
+    if (selected.length >= MAX_PAGE_TERMINOLOGY) {
+      break;
+    }
+  }
+
+  return selected;
+}
+
+function tokenizeTerminologySource(source: string): string[] {
+  return source.match(/[\p{L}\p{N}](?:[\p{L}\p{N}'’.-]*[\p{L}\p{N}])?/gu) ?? [];
+}
+
+function isTerminologyCandidate(words: string[]): boolean {
+  if (words.length === 0) {
+    return false;
+  }
+
+  const source = words.join(' ');
+  if (
+    source.length < 3 ||
+    source.length > 64 ||
+    /^(?:https?|www)\b/i.test(source) ||
+    /^\d+(?:[.,]\d+)*$/.test(source)
+  ) {
+    return false;
+  }
+
+  const normalizedWords = words.map((word) => word.toLocaleLowerCase());
+  if (words.length === 1) {
+    const word = words[0];
+    const looksLikeIdentifier =
+      /[a-z][A-Z]|\d|[-_.]/.test(word) || /^[A-Z]{2,}$/.test(word);
+    return (
+      !TERMINOLOGY_STOP_WORDS.has(normalizedWords[0]) &&
+      looksLikeIdentifier
+    );
+  }
+
+  if (
+    TERMINOLOGY_STOP_WORDS.has(normalizedWords[0]) ||
+    TERMINOLOGY_STOP_WORDS.has(normalizedWords[normalizedWords.length - 1])
+  ) {
+    return false;
+  }
+
+  return normalizedWords.some((word) => !TERMINOLOGY_STOP_WORDS.has(word) && word.length >= 4);
+}
+
+function terminologyCandidateScore(candidate: {
+  source: string;
+  documentCount: number;
+  wordCount: number;
+}): number {
+  const identifierBonus = /[a-z][A-Z]|\d|[-_.]|\b[A-Z]{2,}\b/.test(candidate.source) ? 3 : 0;
+  return (
+    candidate.documentCount * (1 + (candidate.wordCount - 1) * 0.8) +
+    Math.min(3, candidate.source.length / 16) +
+    identifierBonus
+  );
+}
+
+function containsWholeTerm(source: string, term: string): boolean {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+  return pattern.test(source);
 }
 
 function isGlossaryCandidateGroup(group: TranslationGroup): boolean {

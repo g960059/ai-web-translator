@@ -60,7 +60,7 @@ describe('TranslationController', () => {
             ok: true,
             result: {
               translations: message.request.fragments.map(
-                (fragment) => `<span data-translated="ja">${fragment}</span>`,
+                (fragment) => `<span data-translated="ja">翻訳済み: ${fragment}</span>`,
               ),
             },
           };
@@ -2529,6 +2529,108 @@ describe('TranslationController', () => {
     expect(scrollIntoView).toHaveBeenCalled();
   });
 
+  it('keeps the best target-language result when mixed-language repair remains imperfect', async () => {
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            <p id="mixed">The model remains capable. Researchers continue the evaluation.</p>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: false, targetLanguage: 'ja' });
+    const mixedTranslation =
+      'モデルは能力を保っている。Researchers continue the evaluation.そのため検証が必要である。';
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: { type: string; request?: { fragments: string[] } }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          return {
+            ok: true,
+            result: {
+              translations: message.request.fragments.map(() => mixedTranslation),
+            },
+          };
+        }
+
+        return { ok: true };
+      },
+    );
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    const mixed = document.getElementById('mixed') as HTMLElement;
+    expect(response.ok).toBe(true);
+    expect(mixed.textContent).toBe(mixedTranslation);
+    expect(mixed.dataset.aiwtWarning).toBe('mixed-language');
+  });
+
+  it('retries when the provider paraphrases the source without using the target language', async () => {
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            <p id="bio">Thomas Larsen founded the Center for AI Policy and did AI safety research.</p>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: false, targetLanguage: 'ja' });
+    let providerCalls = 0;
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: { type: string; request?: { fragments: string[] } }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          providerCalls += 1;
+          return {
+            ok: true,
+            result: {
+              translations: message.request.fragments.map(() =>
+                providerCalls === 1
+                  ? 'Thomas Larsen established the Center for AI Policy and conducted AI safety research.'
+                  : 'Thomas LarsenはCenter for AI Policyを設立し、AI安全性の研究に従事した。',
+              ),
+            },
+          };
+        }
+
+        return { ok: true };
+      },
+    );
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    expect(response.ok).toBe(true);
+    expect(providerCalls).toBeGreaterThanOrEqual(2);
+    expect((document.getElementById('bio') as HTMLElement).textContent).toContain('設立し');
+    expect((document.getElementById('bio') as HTMLElement).dataset.aiwtWarning).toBeUndefined();
+  });
+
   it('shows a subtle retry border only after a second retry attempt and clears it on success', async () => {
     setDocumentHtml(`
       <!DOCTYPE html>
@@ -2806,7 +2908,7 @@ describe('TranslationController', () => {
     });
   });
 
-  it('passes section context and learned glossary hints to later batches', async () => {
+  it('passes section context, recurring terminology, and learned glossary hints to later batches', async () => {
     setDocumentHtml(`
       <!DOCTYPE html>
       <html lang="en">
@@ -2839,6 +2941,7 @@ describe('TranslationController', () => {
       fragments: string[];
       sectionContext?: string;
       glossary?: Array<{ source: string; target: string }>;
+      terminology?: Array<{ source: string; action: 'translate' | 'preserve' }>;
     }> = [];
 
     (chromeMock.runtime.sendMessage as any).mockImplementation(
@@ -2848,6 +2951,7 @@ describe('TranslationController', () => {
           fragments: string[];
           sectionContext?: string;
           glossary?: Array<{ source: string; target: string }>;
+          terminology?: Array<{ source: string; action: 'translate' | 'preserve' }>;
         };
       }) => {
         if (message.type === 'SESSION_STATE_CHANGED') {
@@ -2894,6 +2998,15 @@ describe('TranslationController', () => {
 
     expect(
       requests.some((request) => request.sectionContext?.includes('Irreducible representations')),
+    ).toBe(true);
+    expect(
+      requests.some((request) =>
+        request.terminology?.some(
+          (term) =>
+            term.source.toLowerCase() === 'irreducible representation' &&
+            term.action === 'translate',
+        ),
+      ),
     ).toBe(true);
     expect(requests.some((request) =>
       JSON.stringify(request.glossary) ===

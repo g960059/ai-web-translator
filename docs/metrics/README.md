@@ -87,4 +87,4 @@ Tracked stability-gate signals:
 
 Cost note:
 - If an OpenRouter activity log is available, prefer replacing `costUsd` in the metrics JSON with the activity-log verified value before comparing runs.
-- If `.env` overrides `E2E_TRANSLATION_MODEL`, explicitly set `E2E_TRANSLATION_MODEL=google/gemini-3.1-flash-lite-preview` when measuring the default production path.
+- If `.env` overrides `E2E_TRANSLATION_MODEL`, explicitly set `E2E_TRANSLATION_MODEL=openai/gpt-5.6-luna` when measuring the default production path.
