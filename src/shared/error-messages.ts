@@ -81,6 +81,10 @@ export function isRetryableRuntimeError(message: string): boolean {
     lower.includes('network') ||
     lower.includes('fetch') ||
     lower.includes('503') ||
-    lower.includes('502')
+    lower.includes('502') ||
+    lower.includes('500') ||
+    lower.includes('504') ||
+    lower.includes('overloaded') ||
+    lower.includes('empty response')
   );
 }

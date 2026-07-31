@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 dotenv.config();
 
 const apiKey = process.env.E2E_OPENROUTER_API_KEY;
-const model = process.env.E2E_TRANSLATION_MODEL || 'google/gemini-3.1-flash-lite-preview';
+const model = process.env.E2E_TRANSLATION_MODEL || 'openai/gpt-5.6-luna';
 
 if (!apiKey) {
   throw new Error('Missing E2E_OPENROUTER_API_KEY.');

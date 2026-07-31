@@ -12,14 +12,14 @@ describe('settings normalization', () => {
     await chrome.storage.local.set({
       [SETTINGS_STORAGE_KEY]: {
         ...DEFAULT_SETTINGS,
-        model: ' google/gemini-3.1-flash-lite-preview ',
+        model: ' openai/gpt-5.6-luna ',
         targetLanguage: ' ja ',
       },
     });
 
     const settings = await loadSettings();
 
-    expect(settings.model).toBe('google/gemini-3.1-flash-lite-preview');
+    expect(settings.model).toBe('openai/gpt-5.6-luna');
     expect(settings.targetLanguage).toBe('ja');
   });
 
@@ -61,19 +61,19 @@ describe('settings normalization', () => {
 
   it('falls back to standard when custom model ID is empty', () => {
     const settings = normalizeSettings({ ...DEFAULT_SETTINGS, modelPreset: 'custom', customModelId: '' });
-    expect(settings.model).toBe('google/gemini-3.1-flash-lite-preview');
+    expect(settings.model).toBe('openai/gpt-5.6-luna');
   });
 
   it('persists normalized settings', async () => {
     await saveSettings({
       ...DEFAULT_SETTINGS,
-      model: ' google/gemini-3.1-flash-lite-preview ',
+      model: ' openai/gpt-5.6-luna ',
       targetLanguage: ' ja ',
     });
 
     expect(chrome.storage.local.set).toHaveBeenCalledWith({
       [SETTINGS_STORAGE_KEY]: expect.objectContaining({
-        model: 'google/gemini-3.1-flash-lite-preview',
+        model: 'openai/gpt-5.6-luna',
         targetLanguage: 'ja',
       }),
     });

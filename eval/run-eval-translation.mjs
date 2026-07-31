@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path';
 dotenv.config();
 
 const apiKey = process.env.E2E_OPENROUTER_API_KEY;
-const modelId = process.env.E2E_TRANSLATION_MODEL || 'google/gemini-2.5-flash';
+const modelId = process.env.E2E_TRANSLATION_MODEL || 'openai/gpt-5.6-luna';
 const targetUrl = process.argv[2] || 'https://en.wikipedia.org/wiki/Representation_theory';
 
 if (!apiKey) {

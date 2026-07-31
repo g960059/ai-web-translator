@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  OPENROUTER_LUNA_REQUEST_TIMEOUT_MS,
   OPENROUTER_REQUEST_TIMEOUT_MS,
   OPENROUTER_WARMUP_TIMEOUT_MS,
   translateWithOpenRouter,
@@ -245,6 +246,92 @@ describe('translateWithOpenRouter', () => {
     expect(result.finishReason).toBe('length');
   });
 
+  it('uses strict structured output and disables reasoning for Luna translation batches', async () => {
+    let requestBody: Record<string, any> | undefined;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_, init?: RequestInit) => {
+        requestBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  content:
+                    '{"translations":[{"i":"0","t":"第一"},{"i":"1","t":"第二"}]}',
+                },
+              },
+            ],
+          }),
+        };
+      }),
+    );
+
+    const result = await translateWithOpenRouter({
+      ...BASE_REQUEST,
+      model: 'openai/gpt-5.6-luna',
+      fragments: ['First', 'Second'],
+      fragmentIds: ['0', '1'],
+    });
+
+    expect(result.translations).toEqual(['第一', '第二']);
+    expect(requestBody?.reasoning).toEqual({ effort: 'none', exclude: true });
+    expect(requestBody?.seed).toBe(0);
+    expect(requestBody).not.toHaveProperty('temperature');
+    expect(requestBody?.response_format).toMatchObject({
+      type: 'json_schema',
+      json_schema: {
+        strict: true,
+        schema: {
+          properties: {
+            translations: {
+              minItems: 2,
+              maxItems: 2,
+              items: {
+                required: ['i', 't'],
+                properties: {
+                  i: { enum: ['0', '1'] },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it('allows Luna requests more time before aborting', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_, init?: RequestInit) =>
+        new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortError = new Error('The request was aborted.');
+            abortError.name = 'AbortError';
+            reject(abortError);
+          });
+        }),
+      ),
+    );
+
+    const resultPromise = translateWithOpenRouter({
+      ...BASE_REQUEST,
+      model: 'openai/gpt-5.6-luna',
+    });
+    const assertion = expect(resultPromise).rejects.toThrow('OpenRouter request timed out.');
+
+    await vi.advanceTimersByTimeAsync(OPENROUTER_REQUEST_TIMEOUT_MS + 10);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(
+      OPENROUTER_LUNA_REQUEST_TIMEOUT_MS - OPENROUTER_REQUEST_TIMEOUT_MS,
+    );
+    await assertion;
+  });
+
   it('uses a compact system prompt without repeating page metadata', async () => {
     let requestBody: Record<string, unknown> | undefined;
 
@@ -280,7 +367,7 @@ describe('translateWithOpenRouter', () => {
     expect(systemPrompt).not.toContain('Page:');
     expect(systemPrompt).not.toContain(BASE_REQUEST.context.pageTitle);
     expect(systemPrompt).toContain('Return JSON: {"translations"');
-    expect(systemPrompt.length).toBeLessThan(520);
+    expect(systemPrompt.length).toBeLessThan(900);
   });
 
   it('includes section context and glossary only when provided', async () => {
@@ -315,6 +402,10 @@ describe('translateWithOpenRouter', () => {
           target: '表現',
         },
       ],
+      terminology: [
+        { source: 'representation theory', action: 'translate' },
+        { source: 'OpenBrain', action: 'preserve' },
+      ],
       maxOutputTokens: 321,
     });
 
@@ -323,16 +414,22 @@ describe('translateWithOpenRouter', () => {
     const userPayload = JSON.parse(String(messages[1]?.content ?? '{}')) as {
       s?: string;
       g?: Array<{ source: string; target: string }>;
+      k?: Array<{ s: string; a: 'translate' | 'preserve' }>;
       f?: string[];
     };
 
-    expect(systemPrompt).toContain('Follow g (glossary) entries for consistent terminology');
+    expect(systemPrompt).toContain('Follow every g (glossary) source -> target entry exactly');
+    expect(systemPrompt).toContain('For a=translate, translate every occurrence consistently');
     expect(userPayload.s).toBe('Mathematics > Algebra');
     expect(userPayload.g).toEqual([
       {
         source: 'representation',
         target: '表現',
       },
+    ]);
+    expect(userPayload.k).toEqual([
+      { s: 'representation theory', a: 'translate' },
+      { s: 'OpenBrain', a: 'preserve' },
     ]);
     expect(userPayload.f).toEqual(['Representation theory']);
     expect(requestBody?.max_tokens).toBeGreaterThanOrEqual(321);

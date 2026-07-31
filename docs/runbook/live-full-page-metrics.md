@@ -15,7 +15,7 @@ Important:
 - If `.env` still contains an older `E2E_TRANSLATION_MODEL`, override it explicitly when measuring the default path:
 
 ```bash
-E2E_TRANSLATION_MODEL=google/gemini-3.1-flash-lite-preview \
+E2E_TRANSLATION_MODEL=openai/gpt-5.6-luna \
   npm run test:e2e:live:page -- https://en.wikipedia.org/wiki/Representation_theory
 ```
 
