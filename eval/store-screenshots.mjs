@@ -19,13 +19,14 @@ const SETTINGS = {
   provider: 'openrouter',
   apiKey: API_KEY,
   model: 'google/gemini-3.1-flash-lite-preview',
-  modelPreset: 'standard',
+  modelProfile: 'quality',
+  qualityModelId: 'google/gemini-3.1-flash-lite-preview',
+  economyModelId: 'openai/gpt-5.6-luna',
   targetLanguage: 'ja',
   style: 'auto',
   translateFullPage: true,
   cacheEnabled: true,
   showOriginalOnHover: true,
-  customModelId: '',
 };
 
 async function main() {
