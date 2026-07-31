@@ -7,7 +7,7 @@ export type DefaultTranslationScope = Exclude<TranslationScope, 'selection'>;
 export type TranslationStyle = 'auto' | 'readable' | 'precise' | 'source-like';
 export type ModelProfile = 'quality' | 'economy';
 export type TranslationContentMode = 'html' | 'text';
-export type TranslationRegister = 'dearu' | 'desumasu';
+export type TranslationRegister = 'plain' | 'desumasu';
 export type TranslationFragmentRole = 'prose' | 'heading' | 'label' | 'list-item' | 'caption';
 
 export type TranslationStatus =
@@ -148,6 +148,9 @@ export interface SessionQualitySignals {
   sourceFallbackFragments: number;
   protectedMarkerFallbackFragments: number;
   mixedRegisterSignals: number;
+  repetitiveEndingsDetected: number;
+  rhythmRepairRequests: number;
+  repetitiveEndingsRemaining: number;
   labelPunctuationCorrections: number;
   continuationContextFragments: number;
   untranslatedResponses: number;
@@ -215,6 +218,7 @@ export interface TranslationBatchRequest {
     action: 'translate' | 'preserve';
   }>;
   hasProtectedMarkers?: boolean;
+  qualityGuidance?: string;
   maxOutputTokens?: number;
   temperature?: number;
 }

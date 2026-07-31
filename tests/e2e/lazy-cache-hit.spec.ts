@@ -2,7 +2,11 @@ import { expect, test, chromium, type BrowserContext, type Worker } from '@playw
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildTranslationCacheKey, type TranslationCacheLookup } from '../../src/shared/cache';
+import {
+  buildTranslationCacheKey,
+  TRANSLATION_CACHE_PROMPT_VERSION,
+  type TranslationCacheLookup,
+} from '../../src/shared/cache';
 import { startFixtureServer, type FixtureServer } from './fixture-server';
 
 let fixtureServer: FixtureServer;
@@ -37,9 +41,12 @@ test('uses persistent cache for deferred lazy blocks without a second provider c
       const payload = route.request().postDataJSON() as {
         messages?: Array<{ role?: string; content?: string }>;
       };
-      const fragments = JSON.parse(
+      const userPayload = JSON.parse(
         payload.messages?.find((message) => message.role === 'user')?.content || '[]',
-      ) as string[];
+      ) as string[] | Array<{ t?: string }>;
+      const fragments = userPayload.map((fragment) =>
+        typeof fragment === 'string' ? fragment : fragment.t ?? '',
+      );
       observedCalls.push(fragments);
 
       await route.fulfill({
@@ -63,7 +70,7 @@ test('uses persistent cache for deferred lazy blocks without a second provider c
     await seedExtensionSettings(serviceWorker, {
       provider: 'openrouter',
       apiKey: 'test-key',
-      model: 'google/gemini-3.1-flash-lite-preview',
+      model: 'openai/gpt-5.6-luna',
       targetLanguage: 'ja',
       style: 'auto',
       translateFullPage: false,
@@ -83,7 +90,7 @@ test('uses persistent cache for deferred lazy blocks without a second provider c
       settings: {
         provider: 'openrouter',
         apiKey: 'test-key',
-        model: 'google/gemini-3.1-flash-lite-preview',
+        model: 'openai/gpt-5.6-luna',
         targetLanguage: 'ja',
         style: 'auto',
         translateFullPage: false,
@@ -98,11 +105,12 @@ test('uses persistent cache for deferred lazy blocks without a second provider c
 
     const cacheLookup: TranslationCacheLookup = {
       provider: 'openrouter',
-      model: 'google/gemini-3.1-flash-lite-preview',
+      model: 'openai/gpt-5.6-luna',
       sourceLanguage: 'en',
       targetLanguage: 'ja',
       style: 'auto',
       contentMode: 'text',
+      promptVersion: TRANSLATION_CACHE_PROMPT_VERSION,
       normalizedSource: 'Below the fold.',
     };
     const cacheKey = await buildTranslationCacheKey(cacheLookup);

@@ -40,6 +40,7 @@ import {
   serializeTranslationCacheLookup,
   setCachedTranslations,
   setPageIndexEntry,
+  TRANSLATION_CACHE_PROMPT_VERSION,
   type TranslationCacheLookup,
 } from '../shared/cache';
 import type {
@@ -1483,6 +1484,7 @@ export class TranslationController {
         targetLanguage: settings.targetLanguage,
         style: settings.style,
         contentMode: requestContentMode,
+        promptVersion: TRANSLATION_CACHE_PROMPT_VERSION,
         normalizedSource,
       };
 
@@ -1919,6 +1921,82 @@ export class TranslationController {
               }
             }
             this.throwIfSessionCancelled(options.sessionId);
+            const repetitiveEndingIndexes = findRepetitiveJapaneseEndingItemIndexes(
+              result.translations,
+              batch,
+              options.settings.targetLanguage,
+            );
+            if (repetitiveEndingIndexes.length > 0 && !sourceFallbackMessage) {
+              this.recordQualitySignal(
+                'repetitiveEndingsDetected',
+                repetitiveEndingIndexes.length,
+              );
+              const repairItems = repetitiveEndingIndexes.map((index) => batch[index]);
+              try {
+                this.recordRequestBatches(options.metricsPhase, 1);
+                this.recordQualitySignal('rhythmRepairRequests');
+                const repaired = await this.requestTranslations(
+                  repairItems,
+                  options.settings,
+                  options.context,
+                  options.runtimeState,
+                  options.sessionId,
+                  {
+                    qualityGuidance: buildJapaneseRhythmRepairGuidance(
+                      options.runtimeState.pageRegister,
+                    ),
+                  },
+                );
+                const mergedTranslations = [...result.translations];
+                repetitiveEndingIndexes.forEach((batchIndex, repairIndex) => {
+                  mergedTranslations[batchIndex] = repaired.translations[repairIndex];
+                });
+                result = {
+                  ...result,
+                  translations: mergedTranslations,
+                };
+
+                if (repaired.usage) {
+                  const repairEstimate = toEstimateBatchShape(repairItems);
+                  usageSamples.push({
+                    contentMode: repairEstimate.contentMode,
+                    estimatedPromptTokens: estimatePromptTokensForBatch(repairEstimate),
+                    estimatedCompletionTokens: estimateCompletionTokensForBatch(repairEstimate),
+                    usage: repaired.usage,
+                  });
+                }
+
+                const remainingIndexes = findRepetitiveJapaneseEndingItemIndexes(
+                  result.translations,
+                  batch,
+                  options.settings.targetLanguage,
+                );
+                if (remainingIndexes.length > 0) {
+                  this.recordQualitySignal(
+                    'repetitiveEndingsRemaining',
+                    remainingIndexes.length,
+                  );
+                }
+              } catch (error) {
+                if (isTranslationCancelledError(error)) {
+                  throw error;
+                }
+                this.recordQualitySignal(
+                  'repetitiveEndingsRemaining',
+                  repetitiveEndingIndexes.length,
+                );
+                logWithContext(
+                  'warn',
+                  '[AI Web Translator] Rhythm repair failed; using the complete initial translation.',
+                  {
+                    pageKey: this.pageKey,
+                    sessionId: options.sessionId,
+                    fragmentCount: repairItems.length,
+                    reason: getErrorMessage(error, 'Rhythm repair failed.'),
+                  },
+                );
+              }
+            }
             const cacheEntries: Array<{
               lookup: TranslationCacheLookup;
               translation: string;
@@ -2318,7 +2396,7 @@ export class TranslationController {
     context: TranslationContext,
     runtimeState: TranslationRuntimeState,
     sessionId: string,
-    overrides?: { maxOutputTokens?: number },
+    overrides?: { maxOutputTokens?: number; qualityGuidance?: string },
   ): Promise<TranslationRequestResult> {
     this.throwIfSessionCancelled(sessionId);
     const requestFragments = items.map((item) => item.preparedContent);
@@ -2356,6 +2434,7 @@ export class TranslationController {
       glossary: buildGlossaryHints(runtimeState, items),
       terminology: buildTerminologyHints(runtimeState, items),
       hasProtectedMarkers,
+      qualityGuidance: overrides?.qualityGuidance,
       maxOutputTokens: overrides?.maxOutputTokens,
     };
 
@@ -3804,6 +3883,9 @@ export class TranslationController {
         sourceFallbackFragments: 0,
         protectedMarkerFallbackFragments: 0,
         mixedRegisterSignals: 0,
+        repetitiveEndingsDetected: 0,
+        rhythmRepairRequests: 0,
+        repetitiveEndingsRemaining: 0,
         labelPunctuationCorrections: 0,
         continuationContextFragments: 0,
         untranslatedResponses: 0,
@@ -5571,7 +5653,7 @@ function buildWarningSummaryMessage(summary: SessionWarningSummary | null): stri
 }
 
 function resolvePageRegister(style: TranslationStyle): TranslationRegister {
-  return style === 'readable' ? 'desumasu' : 'dearu';
+  return style === 'readable' ? 'desumasu' : 'plain';
 }
 
 function buildFragmentDescriptors(
@@ -5723,26 +5805,96 @@ function normalizeTranslatedFragmentForQuality(
     return normalized;
   }
 
-  const registerNormalized = normalizeRegisterForPage(normalized, runtimeState.pageRegister);
-  if (registerNormalized !== normalized) {
+  if (hasJapaneseRegisterMismatch(normalized, item, runtimeState.pageRegister)) {
     recordQualitySignal('mixedRegisterSignals');
-    normalized = registerNormalized;
   }
 
   return normalized;
 }
 
-function normalizeRegisterForPage(
+function hasJapaneseRegisterMismatch(
   content: string,
+  item: TranslationBatchItem,
   pageRegister: TranslationRegister,
-): string {
-  if (pageRegister === 'desumasu') {
-    return content
-      .replace(/である(?=[。．]|$)/gu, 'です')
-      .replace(/であった(?=[。．]|$)/gu, 'でした');
+): boolean {
+  const text = extractRoleSourceText(content, item.contentMode);
+  const sentenceEndings = splitJapaneseSentences(text).map(extractJapaneseSentenceEnding);
+
+  return sentenceEndings.some((ending) =>
+    pageRegister === 'desumasu'
+      ? ending !== null && /^(?:である|であった|だ|だった)$/u.test(ending)
+      : ending !== null && /^(?:です|でした|ます|ました|ません|ませんでした)$/u.test(ending),
+  );
+}
+
+function findRepetitiveJapaneseEndingItemIndexes(
+  translations: string[],
+  items: TranslationBatchItem[],
+  targetLanguage: string,
+): number[] {
+  if (!targetLanguage.toLowerCase().startsWith('ja')) {
+    return [];
   }
 
-  return content
-    .replace(/でした(?=[。．]|$)/gu, 'であった')
-    .replace(/です(?=[。．]|$)/gu, 'である');
+  const repetitiveIndexes = new Set<number>();
+  let run: Array<{ ending: string; itemIndex: number }> = [];
+
+  items.forEach((item, itemIndex) => {
+    if (item.fragmentRole === 'heading' || item.fragmentRole === 'label') {
+      run = [];
+      return;
+    }
+
+    const translated = translations[itemIndex];
+    if (!translated) {
+      run = [];
+      return;
+    }
+
+    const text = extractRoleSourceText(translated, item.contentMode);
+    splitJapaneseSentences(text).forEach((sentence) => {
+      const ending = extractJapaneseSentenceEnding(sentence);
+      if (!ending || !/^(?:である|であった|です|でした)$/u.test(ending)) {
+        run = [];
+        return;
+      }
+
+      if (run[0]?.ending !== ending) {
+        run = [];
+      }
+      run.push({ ending, itemIndex });
+      if (run.length >= 3) {
+        run.forEach((entry) => repetitiveIndexes.add(entry.itemIndex));
+      }
+    });
+  });
+
+  return [...repetitiveIndexes].sort((left, right) => left - right);
+}
+
+function splitJapaneseSentences(text: string): string[] {
+  return text.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/gu) ?? [];
+}
+
+function extractJapaneseSentenceEnding(sentence: string): string | null {
+  const match = sentence
+    .trim()
+    .match(/(ませんでした|であった|でした|である|だった|ません|ました|です|ます|だ)(?:[」』】）\]]*)[。！？!?]*$/u);
+  return match?.[1] ?? null;
+}
+
+function buildJapaneseRhythmRepairGuidance(pageRegister: TranslationRegister): string {
+  const registerGuidance = pageRegister === 'desumasu'
+    ? 'Keep cohesive desu-masu Japanese, but do not force every noun predicate to end in です.'
+    : 'Keep cohesive plain-form Japanese, but do not force every noun predicate to end in である.';
+
+  return [
+    'QUALITY REPAIR: The draft translation repeated the same copular sentence ending at least three times in succession.',
+    'Retranslate only the supplied fragments into natural, readable Japanese.',
+    registerGuidance,
+    'Where the source meaning allows it, prefer a direct verb or adjective predicate and vary sentence structure.',
+    'Preserve every fact, logical relation, degree of certainty, nuance, proper name, HTML tag, and protected marker.',
+    'Do not add, delete, summarize, soften, intensify, or invent information.',
+    'The same copular ending must not occur in three consecutive sentences.',
+  ].join(' ');
 }

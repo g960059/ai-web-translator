@@ -544,20 +544,50 @@ describe('translateWithOpenRouter', () => {
       fragments: ['Remark.', 'The statement continues here.'],
       fragmentRoles: ['label', 'prose'],
       precedingContexts: [null, 'Remark.'],
-      pageRegister: 'dearu',
+      pageRegister: 'plain',
     });
 
     const messages = (requestBody?.messages ?? []) as Array<{ content?: string }>;
     const systemPrompt = messages[0]?.content ?? '';
     const userPayload = JSON.parse(String(messages[1]?.content ?? '[]')) as Array<Record<string, string>>;
 
-    expect(systemPrompt).toContain('Japanese register: dearu');
+    expect(systemPrompt).toContain('Use cohesive plain-form Japanese');
+    expect(systemPrompt).toContain('does not mean ending every sentence with である');
+    expect(systemPrompt).toContain('same sentence-ending pattern three times in succession');
     expect(systemPrompt).toContain('r=label');
     expect(systemPrompt).toContain('Do not add Japanese sentence punctuation to labels');
     expect(userPayload).toEqual([
       { t: 'Remark.', r: 'label' },
       { t: 'The statement continues here.', r: 'prose', p: 'Remark.' },
     ]);
+  });
+
+  it('adds trusted rhythm-repair guidance to the system prompt', async () => {
+    let requestBody: Record<string, unknown> | undefined;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_, init?: RequestInit) => {
+        requestBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [{ message: { content: '{"translations":["自然な訳文。"]}' } }],
+          }),
+        };
+      }),
+    );
+
+    await translateWithOpenRouter({
+      ...BASE_REQUEST,
+      pageRegister: 'plain',
+      qualityGuidance: 'QUALITY REPAIR: Preserve every fact and every [[marker]].',
+    });
+
+    const messages = (requestBody?.messages ?? []) as Array<{ content?: string }>;
+    const systemPrompt = messages[0]?.content ?? '';
+    expect(systemPrompt).toContain('QUALITY REPAIR: Preserve every fact');
+    expect(systemPrompt).toContain('Use cohesive plain-form Japanese');
   });
 });
 
