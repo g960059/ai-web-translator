@@ -3,6 +3,7 @@ import type { DefaultTranslationScope, ExtensionSettings, TranslationContentMode
 
 const CACHE_PREFIX = 'translation-cache:v2:';
 const PAGE_INDEX_KEY = 'translation-pages:v1';
+export const TRANSLATION_CACHE_PROMPT_VERSION = 'japanese-readability-v1';
 
 export interface PageIndexEntry {
   url: string;
@@ -31,6 +32,7 @@ export interface TranslationCacheLookup {
   targetLanguage: string;
   style: ExtensionSettings['style'];
   contentMode: TranslationContentMode;
+  promptVersion: string;
   normalizedSource: string;
 }
 

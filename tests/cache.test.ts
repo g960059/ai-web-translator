@@ -1,6 +1,7 @@
 import {
   getCachedTranslation,
   setCachedTranslation,
+  TRANSLATION_CACHE_PROMPT_VERSION,
   type TranslationCacheLookup,
 } from '../src/shared/cache';
 import { createSettings } from './test-utils';
@@ -18,11 +19,24 @@ function buildLookup(normalizedSource: string): TranslationCacheLookup {
     targetLanguage: settings.targetLanguage,
     style: settings.style,
     contentMode: 'text',
+    promptVersion: TRANSLATION_CACHE_PROMPT_VERSION,
     normalizedSource,
   };
 }
 
 describe('translation cache', () => {
+  it('invalidates entries when the translation prompt version changes', async () => {
+    const currentLookup = buildLookup('versioned source');
+    await setCachedTranslation(currentLookup, '現在の翻訳');
+
+    await expect(
+      getCachedTranslation({
+        ...currentLookup,
+        promptVersion: 'older-prompt',
+      }),
+    ).resolves.toBeNull();
+  });
+
   it('evicts the least recently used entry before exceeding the local-storage budget', async () => {
     const largeTranslation = (seed: string) => seed.repeat(3_000_000);
     const lookupA = buildLookup('alpha');

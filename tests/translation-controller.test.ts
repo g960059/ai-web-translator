@@ -197,7 +197,7 @@ describe('TranslationController', () => {
     expect(lead.textContent).toContain('これはスニペット翻訳です。');
   });
 
-  it('locks auto style to dearu register and treats short structural labels as labels', async () => {
+  it('uses natural plain register without rewriting provider output and treats short labels as labels', async () => {
     setDocumentHtml(`
       <!DOCTYPE html>
       <html lang="en">
@@ -248,7 +248,7 @@ describe('TranslationController', () => {
     });
 
     expect(response.ok).toBe(true);
-    expect(requests.some((request) => request.pageRegister === 'dearu')).toBe(true);
+    expect(requests.some((request) => request.pageRegister === 'plain')).toBe(true);
 
     const requestWithRemark = requests.find((request) =>
       request.fragments.some((fragment) => fragment.includes('Remark')),
@@ -258,10 +258,10 @@ describe('TranslationController', () => {
     expect(remarkIndex).toBeGreaterThanOrEqual(0);
     expect(requestWithRemark?.fragmentRoles?.[remarkIndex]).toBe('label');
     expect(document.getElementById('remark')?.textContent).toBe('注');
-    expect(document.getElementById('body')?.textContent).toContain('これは重要である。');
+    expect(document.getElementById('body')?.textContent).toContain('これは重要です。');
   });
 
-  it('normalizes readable mode output to desumasu register', async () => {
+  it('reports register mismatches without mechanically rewriting readable output', async () => {
     setDocumentHtml(`
       <!DOCTYPE html>
       <html lang="en">
@@ -303,7 +303,85 @@ describe('TranslationController', () => {
     });
 
     expect(response.ok).toBe(true);
-    expect(document.getElementById('body')?.textContent).toContain('これは重要です。');
+    expect(document.getElementById('body')?.textContent).toContain('これは重要である。');
+
+    const snapshotResponse = await controller.handleMessage({
+      type: 'GET_SESSION_SNAPSHOT',
+    }) as { snapshot?: { metrics?: { qualitySignals?: { mixedRegisterSignals?: number } } } };
+    expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.mixedRegisterSignals).toBeGreaterThan(0);
+  });
+
+  it('repairs three repeated copular endings while preserving the original meaning contract', async () => {
+    setDocumentHtml(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <body>
+          <main>
+            <p id="body">The first step builds the foundation. The second leaves room. The third enables progress.</p>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const chromeMock = getChromeMock();
+    const settings = createSettings({ cacheEnabled: false, style: 'auto' });
+    const requests: Array<{
+      fragments: string[];
+      pageRegister?: string;
+      qualityGuidance?: string;
+    }> = [];
+
+    (chromeMock.runtime.sendMessage as any).mockImplementation(
+      async (message: {
+        type: string;
+        request?: {
+          fragments: string[];
+          pageRegister?: string;
+          qualityGuidance?: string;
+        };
+      }) => {
+        if (message.type === 'SESSION_STATE_CHANGED') {
+          return { ok: true };
+        }
+
+        if (message.type === 'TRANSLATE_API' && message.request) {
+          requests.push(message.request);
+          return {
+            ok: true,
+            result: {
+              translations: message.request.qualityGuidance
+                ? ['第一段階で土台を築く。第二段階には余地がある。第三段階によって前進できる。']
+                : ['第一段階は土台である。第二段階には余地がある構成である。第三段階は前進の手段である。'],
+            },
+          };
+        }
+
+        return { ok: true };
+      },
+    );
+
+    const controller = new TranslationController(document);
+    const response = await controller.handleMessage({
+      type: 'START_TRANSLATION',
+      settings,
+      scope: 'main',
+    });
+
+    expect(response.ok).toBe(true);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.pageRegister).toBe('plain');
+    expect(requests[1]?.qualityGuidance).toContain('Preserve every fact');
+    expect(requests[1]?.qualityGuidance).toContain('must not occur in three consecutive sentences');
+    expect(document.getElementById('body')?.textContent).toContain(
+      '第一段階で土台を築く。第二段階には余地がある。第三段階によって前進できる。',
+    );
+
+    const snapshotResponse = await controller.handleMessage({
+      type: 'GET_SESSION_SNAPSHOT',
+    }) as { snapshot?: { metrics?: { qualitySignals?: Record<string, number> } } };
+    expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.repetitiveEndingsDetected).toBe(1);
+    expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.rhythmRepairRequests).toBe(1);
+    expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.repetitiveEndingsRemaining).toBe(0);
   });
 
   it('sends continuation context when a long fragment is split across multiple requests', async () => {
@@ -1664,7 +1742,7 @@ describe('TranslationController', () => {
     expect((document.getElementById('hybrid') as HTMLElement).textContent).toContain(
       '表現論',
     );
-    expect((document.getElementById('diagram') as HTMLElement).textContent).toContain('可換である。');
+    expect((document.getElementById('diagram') as HTMLElement).textContent).toContain('可換です。');
     expect((document.querySelector('#diagram img.mw-file-element') as HTMLImageElement).src).toContain(
       '/diagram/commutes.svg',
     );
@@ -2023,8 +2101,8 @@ describe('TranslationController', () => {
 
     expect(response.ok).toBe(true);
     await waitFor(() => {
-      expect(document.querySelector('#cluster p')?.textContent).toBe('アルファである。');
-      expect(document.querySelectorAll('#cluster p')[2]?.textContent).toBe('ガンマである。');
+      expect(document.querySelector('#cluster p')?.textContent).toBe('アルファです。');
+      expect(document.querySelectorAll('#cluster p')[2]?.textContent).toBe('ガンマです。');
     });
   });
 
@@ -3310,6 +3388,9 @@ describe('TranslationController', () => {
     expect(Array.isArray(snapshotResponse.snapshot?.metrics?.splitEventSamples)).toBe(true);
     expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.sourceFallbackFragments).toBeGreaterThanOrEqual(0);
     expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.protectedMarkerFallbackFragments).toBeGreaterThanOrEqual(0);
+    expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.repetitiveEndingsDetected).toBeGreaterThanOrEqual(0);
+    expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.rhythmRepairRequests).toBeGreaterThanOrEqual(0);
+    expect(snapshotResponse.snapshot?.metrics?.qualitySignals?.repetitiveEndingsRemaining).toBeGreaterThanOrEqual(0);
   });
 
   it('routes heavier safe XHTML wrappers through multi-fragment text groups', async () => {

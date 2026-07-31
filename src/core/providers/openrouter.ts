@@ -88,6 +88,7 @@ function buildSystemPrompt(request: TranslationBatchRequest): string {
       'Each fragment is HTML.',
       'Keep tags, URLs, emphasis, and inline math intact.',
       buildStyleInstruction(request),
+      request.qualityGuidance,
       hintInstruction,
       roleInstruction,
       hasFragmentIds
@@ -107,6 +108,7 @@ function buildSystemPrompt(request: TranslationBatchRequest): string {
     fragmentObjectInstruction,
     'Each fragment is plain text.',
     buildStyleInstruction(request),
+    request.qualityGuidance,
     hintInstruction,
     roleInstruction,
     'Translate every fragment completely. Never leave a source-language sentence or clause untranslated. Never mix source and target languages in the same sentence.',
@@ -121,9 +123,14 @@ function buildSystemPrompt(request: TranslationBatchRequest): string {
 }
 
 function buildStyleInstruction(request: TranslationBatchRequest): string {
-  const registerInstruction = request.pageRegister
-    ? `Japanese register: ${request.pageRegister}. Do not mix dearu and desu-masu styles.`
-    : null;
+  const isJapanese = request.targetLanguage.toLowerCase().startsWith('ja');
+  const registerInstruction = !isJapanese
+    ? null
+    : request.pageRegister === 'desumasu'
+      ? 'Use cohesive desu-masu Japanese (敬体). Do not switch to plain-form endings. Consistency does not mean ending every sentence with です; prefer natural verb and adjective predicates where the meaning allows it.'
+      : request.pageRegister === 'plain'
+        ? 'Use cohesive plain-form Japanese (常体), not desu-masu. Consistency does not mean ending every sentence with である. Prefer natural verb and adjective predicates, and use である only where it is genuinely needed.'
+        : null;
 
   const styleInstruction = (() => {
     switch (request.style) {
@@ -139,8 +146,14 @@ function buildStyleInstruction(request: TranslationBatchRequest): string {
     }
   })();
 
-  const languageInstruction = request.targetLanguage.toLowerCase().startsWith('ja')
-    ? 'Write idiomatic Japanese with clear sentence connections. Keep organization, product, model, agent, and personal names in their established form.'
+  const languageInstruction = isJapanese
+    ? [
+        'Write idiomatic Japanese with clear sentence connections.',
+        'Preserve every fact, logical relation, certainty, and nuance; never add, delete, or summarize information for style.',
+        'Prefer direct verbs and adjectives to repetitive nominal predicates. Keep one main idea per sentence when meaning is unchanged.',
+        'Avoid overloaded clauses, redundant nominalization, and the same sentence-ending pattern three times in succession.',
+        'Keep proper names in their established form.',
+      ].join(' ')
     : 'Use established terminology consistently and keep proper names and identifiers in their established form.';
 
   return [styleInstruction, registerInstruction, languageInstruction].filter(Boolean).join(' ');
